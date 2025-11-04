@@ -1,8 +1,16 @@
 # SoulDub - AI Video Dubbing Full-Stack Application
 
+> **Internal Project - AatonovaZ Technologies**
+
 > **Transform videos into any language while preserving the original voice characteristics**
 
 Ultra-modern full-stack application for AI-powered video dubbing with voice preservation, BGM separation, and Human-in-the-Loop translation review.
+
+**Developed by:** AatonovaZ Technologies  
+**Project Type:** Internal Production Application  
+**Status:** Production-Ready  
+
+> **⚠️ CONFIDENTIAL:** This is proprietary software. See [AATONOVAZ_INTERNAL.md](./AATONOVAZ_INTERNAL.md) and [LICENSE.md](./LICENSE.md) for details.
 
 ## ✨ Key Features
 
@@ -304,39 +312,45 @@ See [TECHNICAL_REPORT.md](./TECHNICAL_REPORT.md) for detailed architecture.
 ✅ Network resilience with retry logic  
 ✅ Comprehensive documentation  
 
-## 🤝 Contributing
+## 👥 Internal Development
 
-This project transformed a Gradio prototype into a production-ready application. Contributions welcome!
+**Company:** AatonovaZ Technologies  
+**Project Type:** Internal Production Application  
+**Access:** Restricted to AatonovaZ Technologies personnel
 
-### Development Setup
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
+### For AatonovaZ Team Members
+1. Follow internal development guidelines
+2. Use company Git workflow
+3. Test thoroughly before deployment
+4. Document all changes
+5. Follow security protocols
 
-## 📄 License
+## 📄 License & Ownership
 
-MIT License - Free to use and modify for any purpose.
+**Copyright © 2025 AatonovaZ Technologies**  
+**All Rights Reserved**
 
-## 🙏 Acknowledgments
+This software is proprietary and confidential. Unauthorized copying, distribution, or use of this software, via any medium, is strictly prohibited.
+
+## 🙏 Technology Stack
 
 - **Google Gemini AI** - Translation engine
 - **Modal** - Serverless GPU compute
 - **IndicF5** - High-quality Indian language TTS
 - **Demucs** - Audio source separation
-- **Open Source Community** - React, FastAPI, and all dependencies
+- **React, FastAPI** - Core frameworks
 
-## 📞 Support
+## 📞 Internal Support
 
 - **Documentation:** [DOCUMENTATION_INDEX.md](./DOCUMENTATION_INDEX.md)
 - **Issues:** Check [PROJECT_JOURNEY.md](./PROJECT_JOURNEY.md) for solved issues
 - **Troubleshooting:** [NETWORK_TROUBLESHOOTING.md](./NETWORK_TROUBLESHOOTING.md)
+- **Internal Support:** Contact AatonovaZ Technologies DevOps team
 
 ---
 
 **Version:** 1.0.0  
 **Status:** Production Ready ✅  
-**Last Updated:** November 4, 2025
-
-Made with ❤️ for the multilingual content creation community
+**Last Updated:** November 4, 2025  
+**Company:** AatonovaZ Technologies  
+**Confidential:** Internal Use Only

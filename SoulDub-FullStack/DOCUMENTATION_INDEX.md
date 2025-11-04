@@ -1,6 +1,12 @@
 # SoulDub Documentation Index
 
+**CONFIDENTIAL - AatonovaZ Technologies Internal Documentation**
+
 Complete guide to all documentation in this repository.
+
+> **⚠️ CONFIDENTIALITY NOTICE**  
+> This documentation is proprietary and confidential to AatonovaZ Technologies.  
+> Unauthorized access, copying, distribution, or disclosure is strictly prohibited.
 
 ## 📖 Quick Navigation
 
@@ -206,5 +212,7 @@ For issues or questions:
 
 ---
 
+**Company:** AatonovaZ Technologies  
 **Last Updated:** November 4, 2025  
-**Documentation Version:** 1.0
+**Documentation Version:** 1.0  
+**Classification:** Confidential - Internal Use Only

@@ -1,6 +1,10 @@
 # 🚀 Getting Started with SoulDub
 
+**CONFIDENTIAL - AatonovaZ Technologies Internal Guide**
+
 Welcome to SoulDub! This guide will help you get up and running quickly.
+
+> **For AatonovaZ Technologies Personnel Only**
 
 ## 📋 Prerequisites Checklist
 

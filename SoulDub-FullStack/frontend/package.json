@@ -1,6 +1,10 @@
 {
   "name": "souldub-frontend",
   "version": "1.0.0",
+  "private": true,
+  "author": "AatonovaZ Technologies",
+  "license": "UNLICENSED",
+  "description": "SoulDub Frontend - Internal AatonovaZ Technologies Application",
   "type": "module",
   "scripts": {
     "dev": "vite",

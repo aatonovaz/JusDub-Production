@@ -1,6 +1,10 @@
 # 🚀 Quick Start Guide
 
+**CONFIDENTIAL - AatonovaZ Technologies**
+
 Get SoulDub running in 5 minutes!
+
+> **For AatonovaZ Technologies Personnel Only**
 
 ## Windows Quick Setup
 

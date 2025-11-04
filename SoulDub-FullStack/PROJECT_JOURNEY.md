@@ -1,5 +1,7 @@
 # SoulDub Full-Stack: Complete Project Journey
 
+**CONFIDENTIAL - AatonovaZ Technologies Internal Document**
+
 ## 📋 Table of Contents
 1. [Project Overview](#project-overview)
 2. [Development Phases](#development-phases)
@@ -11,11 +13,14 @@
 
 ## 🎯 Project Overview
 
+**Company:** AatonovaZ Technologies  
 **Project Name:** SoulDub Full-Stack Application  
+**Project Type:** Internal Production Application  
 **Original:** Gradio-based video dubbing app  
 **Transformation:** Modern full-stack web application  
 **Duration:** Multi-phase development  
-**Tech Stack:** React, FastAPI, Modal, Gemini AI, Docker
+**Tech Stack:** React, FastAPI, Modal, Gemini AI, Docker  
+**Access Level:** Internal Use Only
 
 ### Goals
 - Transform Gradio UI into modern React application
@@ -576,5 +581,7 @@ The journey involved solving numerous technical challenges, from audio processin
 ---
 
 **Project Status:** ✅ Complete and Production-Ready  
+**Company:** AatonovaZ Technologies  
 **Last Updated:** November 4, 2025  
-**Version:** 1.0.0
+**Version:** 1.0.0  
+**Classification:** Confidential - Internal Use Only
