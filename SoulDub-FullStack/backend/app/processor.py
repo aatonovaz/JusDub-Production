@@ -338,13 +338,11 @@ class DubbingProcessor:
                     else:
                         raise Exception(f"Failed to upload audio after {max_retries} attempts: {upload_error}")
                 
-                # System prompt (simplified version)
-                system_prompt = GEMINI_SYSTEM_PROMPT
                 
                 # Call Gemini API
                 model = self.genai_client.GenerativeModel(
                     model_name="models/gemini-2.5-pro",
-                    system_instruction=system_prompt
+                    system_instruction= GEMINI_SYSTEM_PROMPT
                 )
                 
                 prompt = f"""
