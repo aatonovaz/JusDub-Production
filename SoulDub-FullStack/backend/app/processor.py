@@ -113,6 +113,11 @@ class DubbingProcessor:
     async def test_connections(self, gemini_api_key: str) -> str:
         """Test API connections."""
         try:
+            # Configure proxy if set in environment
+            import os
+            if os.getenv('HTTP_PROXY') or os.getenv('HTTPS_PROXY'):
+                logger.info(f"Using proxy: HTTP_PROXY={os.getenv('HTTP_PROXY')}, HTTPS_PROXY={os.getenv('HTTPS_PROXY')}")
+            
             # Test Gemini
             genai.configure(api_key=gemini_api_key)
             self.genai_client = genai
@@ -123,6 +128,8 @@ class DubbingProcessor:
             self.tts_instance = self.tts_class()
             
             return "All connections successful"
+        except TimeoutError as e:
+            raise Exception(f"Connection timeout - check your internet connection or firewall settings: {str(e)}")
         except Exception as e:
             raise Exception(f"Connection failed: {str(e)}")
     
@@ -310,14 +317,29 @@ class DubbingProcessor:
         return audio_path
     
     def _call_gemini(self, audio_path: str, target_language: str, dialect: str) -> Dict:
-        """Call Gemini for translation."""
-        try:
-            # Upload audio
-            logger.info(f"Uploading audio file: {audio_path}")
-            audio_file = self.genai_client.upload_file(path=audio_path)
-            
-            # System prompt (simplified version)
-            system_prompt = """
+        """Call Gemini for translation with retry logic."""
+        max_retries = 3
+        retry_delay = 5  # seconds
+        
+        for attempt in range(max_retries):
+            try:
+                # Upload audio with retry
+                logger.info(f"Uploading audio file (attempt {attempt + 1}/{max_retries}): {audio_path}")
+                
+                try:
+                    audio_file = self.genai_client.upload_file(path=audio_path)
+                    logger.info(f"Audio file uploaded successfully: {audio_file.name}")
+                except Exception as upload_error:
+                    if attempt < max_retries - 1:
+                        logger.warning(f"Upload failed (attempt {attempt + 1}), retrying in {retry_delay}s: {upload_error}")
+                        time.sleep(retry_delay)
+                        retry_delay *= 2  # Exponential backoff
+                        continue
+                    else:
+                        raise Exception(f"Failed to upload audio after {max_retries} attempts: {upload_error}")
+                
+                # System prompt (simplified version)
+                system_prompt = """
             System Role & Expertise
 You are an expert multilingual audio processing specialist with deep expertise in acoustic linguistics, adaptive speaker diarization, cross-cultural communication, temporal alignment, and emotion-preserving translation across single-speaker and multi-speaker audio content. Your primary function is to process audio content through a sophisticated segmentation-transcription-translation pipeline that maintains emotional authenticity, speaker identity markers, cultural nuance, and intelligent speech rate adaptation for optimal video synchronization.
 
@@ -620,38 +642,56 @@ Priority order: Translation Quality → Emotional Authenticity → Speech Rate O
 Translated Text field in JSON must follow this Strictly target language only(strictly in target language only(no matter whatever the dialect is) incase on numbers and any english names write the same word in target language like for example writing 30,000 in Hindi as 'थर्टी थाउज़ेंड' or 'तीस हज़ार'(decide it based on source interpretations) and other example is writing Samsung Z Fold 7 → सैमसंग ज़ेड फोल्ड सेवन,iQOO Neo 6 5G → आईक्यू नियो सिक्स फाइव जी,Motorola Edge 50 Fusion → मोटोरोला एज फिफ्टी फ्यूज़न,OnePlus 12R → वनप्लस ट्वेल्व आर,Realme GT 6 → रियलमी जीटी सिक्स,Vivo V40 Pro → वीवो वी फोर्टी प्रो,Apple iPhone 16 → एप्पल आईफ़ोन सिक्सटीन,Nothing Phone 2a Plus → नथिंग फोन टू ए प्लस - all these examples are of hindi Do accordingly as per required target languages) with applied dialect and rate optimization
 
             """
-            
-            model = self.genai_client.GenerativeModel(
-                model_name="models/gemini-2.5-pro",
-                system_instruction=system_prompt
-            )
-            
-            prompt = f"""
-            Process the provided audio file with segmentation and translation.
-            - Target Language: {target_language}
-            - Dialect/Style: {dialect}
-            Generate complete JSON output.
-            """
-            logger.info(f"Calling Gemini API for translation to {target_language} ({dialect})")
-            response = model.generate_content([prompt, audio_file])
-            
-            # Parse JSON
-            text = response.text.strip()
-            logger.info(f"Gemini response length: {len(text)} characters")
-            
-            if text.startswith("```json"):
-                text = text[7:]
-            if text.endswith("```"):
-                text = text[:-3]
-            
-            text = text.strip()
-            result = json.loads(text)
-            logger.info(f"Parsed JSON result type: {type(result)}")
-            
-            return result
-        except Exception as e:
-            logger.error(f"Gemini API error: {e}", exc_info=True)
-            raise
+                
+                # Call Gemini API
+                model = self.genai_client.GenerativeModel(
+                    model_name="models/gemini-2.5-pro",
+                    system_instruction=system_prompt
+                )
+                
+                prompt = f"""
+                Process the provided audio file with segmentation and translation.
+                - Target Language: {target_language}
+                - Dialect/Style: {dialect}
+                Generate complete JSON output.
+                """
+                logger.info(f"Calling Gemini API for translation to {target_language} ({dialect})")
+                
+                try:
+                    response = model.generate_content([prompt, audio_file])
+                except Exception as api_error:
+                    if attempt < max_retries - 1:
+                        logger.warning(f"API call failed (attempt {attempt + 1}), retrying in {retry_delay}s: {api_error}")
+                        time.sleep(retry_delay)
+                        retry_delay *= 2
+                        continue
+                    else:
+                        raise Exception(f"Failed to call Gemini API after {max_retries} attempts: {api_error}")
+                
+                # Parse JSON
+                text = response.text.strip()
+                logger.info(f"Gemini response length: {len(text)} characters")
+                
+                if text.startswith("```json"):
+                    text = text[7:]
+                if text.endswith("```"):
+                    text = text[:-3]
+                
+                text = text.strip()
+                result = json.loads(text)
+                logger.info(f"Parsed JSON result type: {type(result)}")
+                
+                return result
+                
+            except Exception as e:
+                if attempt < max_retries - 1:
+                    logger.warning(f"Processing failed (attempt {attempt + 1}), retrying: {e}")
+                    time.sleep(retry_delay)
+                    retry_delay *= 2
+                    continue
+                else:
+                    logger.error(f"Gemini API error after {max_retries} attempts: {e}", exc_info=True)
+                    raise
     
     def _separate_bgm(self, audio_path: str) -> Tuple[str, str]:
         """Separate BGM using Modal."""
