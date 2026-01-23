@@ -23,10 +23,10 @@ processor = DubbingProcessor()
 
 
 @router.post("/test-connection", response_model=ConnectionTestResponse)
-async def test_connection(gemini_api_key: str = Form(...)):
+async def test_connection():
     """Test API connections."""
     try:
-        result = await processor.test_connections(gemini_api_key)
+        result = await processor.test_connections()
         return ConnectionTestResponse(
             success=True,
             message=result,
@@ -50,8 +50,7 @@ async def create_dubbing_job(
     target_language: str = Form(...),
     dialect: str = Form(...),
     preserve_bgm: str = Form("true"),
-    hitl_mode: str = Form("false"),
-    gemini_api_key: str = Form(...)
+    hitl_mode: str = Form("false")
 ):
     """Create a new dubbing job."""
     logger.info(f"Received dubbing job request: video={video.filename}, lang={target_language}, dialect={dialect}, preserve_bgm={preserve_bgm}, hitl_mode={hitl_mode}")
@@ -75,8 +74,7 @@ async def create_dubbing_job(
             target_language=target_language,
             dialect=dialect,
             preserve_bgm=preserve_bgm_bool,
-            hitl_mode=hitl_mode_bool,
-            gemini_api_key=gemini_api_key
+            hitl_mode=hitl_mode_bool
         )
         
         logger.info(f"Job created with ID: {job_id}, starting background processing...")
@@ -162,3 +160,64 @@ async def update_translation(
     except Exception as e:
         logger.error(f"Update translation failed: {e}")
         raise HTTPException(500, str(e))
+
+
+@router.post("/simulate", response_model=DubbingResponse)
+async def simulate_dubbing(
+    background_tasks: BackgroundTasks,
+    video: UploadFile = File(...),
+    json_data: str = Form(...),
+    target_language: str = Form("Hindi"),
+    dialect: str = Form("Delhi Hindi"),
+    preserve_bgm: str = Form("true"),
+):
+    """
+    Debug endpoint: simulate dubbing with manual JSON input.
+    Skips Gemini API call and uses provided JSON, then runs rest of pipeline.
+    """
+    logger.info(f"Received SIMULATE request: video={video.filename}, lang={target_language}")
+    
+    try:
+        import json as json_module
+        
+        # Parse the JSON data
+        try:
+            parsed_json = json_module.loads(json_data)
+        except json_module.JSONDecodeError as e:
+            raise HTTPException(400, f"Invalid JSON: {str(e)}")
+        
+        # Validate file
+        if not video.filename.endswith(('.mp4', '.avi', '.mov', '.mkv')):
+            raise HTTPException(400, "Invalid video format")
+        
+        preserve_bgm_bool = preserve_bgm.lower() in ('true', '1', 'yes')
+        
+        # Create job with simulated JSON
+        job_id = await processor.create_simulated_job(
+            video=video,
+            json_data=parsed_json,
+            target_language=target_language,
+            dialect=dialect,
+            preserve_bgm=preserve_bgm_bool
+        )
+        
+        logger.info(f"Simulated job created with ID: {job_id}")
+        
+        # Start processing in background (skips Gemini)
+        background_tasks.add_task(
+            processor.process_simulated_job,
+            job_id
+        )
+        
+        return DubbingResponse(
+            job_id=job_id,
+            status="processing",
+            message="Simulated job created - bypassing Gemini API"
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Simulate job failed: {e}", exc_info=True)
+        raise HTTPException(500, str(e))
+

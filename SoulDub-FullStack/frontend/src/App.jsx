@@ -1,17 +1,15 @@
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import Header from './components/Header'
-import ApiSetup from './components/ApiSetup'
 import VideoUpload from './components/VideoUpload'
+import SimulateUpload from './components/SimulateUpload'
 import ProcessingStatus from './components/ProcessingStatus'
 import TranslationReview from './components/TranslationReview'
 import Results from './components/Results'
-import { testConnection, createDubbingJob, getJobStatus } from './api'
+import { testConnection, createDubbingJob, createSimulateJob, getJobStatus } from './api'
 
 function App() {
-  const [step, setStep] = useState('setup') // setup, upload, processing, review, results
-  const [apiKey, setApiKey] = useState('')
-  const [isConnected, setIsConnected] = useState(false)
+  const [step, setStep] = useState('upload') // upload, simulate, processing, review, results
   const [jobId, setJobId] = useState(null)
   const [jobStatus, setJobStatus] = useState(null)
   const [error, setError] = useState(null)
@@ -23,7 +21,7 @@ function App() {
         try {
           const status = await getJobStatus(jobId)
           setJobStatus(status)
-          
+
           if (status.status === 'awaiting_review') {
             setStep('review')
             clearInterval(interval)
@@ -38,37 +36,20 @@ function App() {
           console.error('Status check failed:', err)
         }
       }, 2000)
-      
+
       return () => clearInterval(interval)
     }
   }, [jobId, step])
 
-  const handleApiSetup = async (key) => {
-    try {
-      setError(null)
-      const result = await testConnection(key)
-      if (result.success) {
-        setApiKey(key)
-        setIsConnected(true)
-        setStep('upload')
-      } else {
-        setError(result.message)
-      }
-    } catch (err) {
-      setError(err.message)
-    }
-  }
-
   const handleVideoSubmit = async (formData) => {
     try {
       setError(null)
-      console.log('handleVideoSubmit called, adding API key...')
-      formData.append('gemini_api_key', apiKey)
-      
+      // Removed API key appending as it is handled on backend/env
+
       console.log('Calling createDubbingJob API...')
       const response = await createDubbingJob(formData)
       console.log('API response:', response)
-      
+
       setJobId(response.job_id)
       setStep('processing')
       console.log('Job created successfully, job_id:', response.job_id)
@@ -84,6 +65,22 @@ function App() {
     setJobId(null)
     setJobStatus(null)
     setError(null)
+  }
+
+  const handleSimulate = () => {
+    setStep('simulate')
+  }
+
+  const handleSimulateSubmit = async (formData) => {
+    try {
+      setError(null)
+      const response = await createSimulateJob(formData)
+      setJobId(response.job_id)
+      setStep('processing')
+    } catch (err) {
+      const errorMessage = err.response?.data?.detail || err.message || 'Simulate job failed'
+      setError(errorMessage)
+    }
   }
 
   const handleContinueAfterReview = () => {
@@ -138,7 +135,7 @@ function App() {
       </div>
 
       <Header />
-      
+
       <main className="container mx-auto px-4 py-12 max-w-7xl relative z-10">
         <AnimatePresence mode="wait">
           {error && (
@@ -154,26 +151,27 @@ function App() {
         </AnimatePresence>
 
         <AnimatePresence mode="wait">
-          {step === 'setup' && (
-            <ApiSetup key="setup" onSubmit={handleApiSetup} />
-          )}
-          
+
           {step === 'upload' && (
-            <VideoUpload key="upload" onSubmit={handleVideoSubmit} />
+            <VideoUpload key="upload" onSubmit={handleVideoSubmit} onSimulate={handleSimulate} />
           )}
-          
+
+          {step === 'simulate' && (
+            <SimulateUpload key="simulate" onSubmit={handleSimulateSubmit} onBack={handleReset} />
+          )}
+
           {step === 'processing' && (
             <ProcessingStatus key="processing" status={jobStatus} />
           )}
-          
+
           {step === 'review' && (
-            <TranslationReview 
-              key="review" 
-              jobId={jobId} 
-              onContinue={handleContinueAfterReview} 
+            <TranslationReview
+              key="review"
+              jobId={jobId}
+              onContinue={handleContinueAfterReview}
             />
           )}
-          
+
           {step === 'results' && (
             <Results key="results" status={jobStatus} onReset={handleReset} />
           )}

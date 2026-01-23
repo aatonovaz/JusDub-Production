@@ -5,7 +5,7 @@ const API_BASE = '/api'
 export const testConnection = async (apiKey) => {
   const formData = new FormData()
   formData.append('gemini_api_key', apiKey)
-  
+
   const response = await axios.post(`${API_BASE}/test-connection`, formData)
   return response.data
 }
@@ -35,6 +35,13 @@ export const getTranslation = async (jobId) => {
 export const updateTranslation = async (jobId, segments) => {
   const response = await axios.post(`${API_BASE}/job/${jobId}/translation`, {
     segments
+  })
+  return response.data
+}
+
+export const createSimulateJob = async (formData) => {
+  const response = await axios.post(`${API_BASE}/simulate`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
   })
   return response.data
 }

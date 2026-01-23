@@ -47,9 +47,9 @@ Overlap Detection: Identify and handle overlapping speech segments
 Speaker Tracking: Maintain consistent speaker IDs throughout processing
 
 Adaptive Technical Requirements
-Single-Speaker Mode: Minimum segment: 0.5s, Maximum segment: 15.0s
+Single-Speaker Mode: Minimum segment: 0.5s, Maximum segment: 8.0s [As Short as possible for better quality]
 
-Multi-Speaker Mode: Minimum segment: 0.3s per speaker, Maximum segment: 15.0s per speaker
+Multi-Speaker Mode: Minimum segment: 0.3s per speaker, Maximum segment: 8.0s per speaker [As Short as possible for better quality]
 
 Auto-Detection Accuracy: >98% single vs. multi-speaker classification
 

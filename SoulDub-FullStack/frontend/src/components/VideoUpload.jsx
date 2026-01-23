@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
-import { Upload, Video, Globe, Music, Sparkles, Edit2 } from 'lucide-react'
+import { Upload, Video, Globe, Music, Sparkles, Edit2, Bug } from 'lucide-react'
 import { getLanguages } from '../api'
 
-export default function VideoUpload({ onSubmit }) {
+export default function VideoUpload({ onSubmit, onSimulate }) {
   const [video, setVideo] = useState(null)
   const [videoPreview, setVideoPreview] = useState(null)
   const [targetLanguage, setTargetLanguage] = useState('Hindi')
@@ -44,12 +44,12 @@ export default function VideoUpload({ onSubmit }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    
+
     if (!video) {
       console.error('No video selected')
       return
     }
-    
+
     setLoading(true)
     console.log('Starting video submission...', {
       video: video.name,
@@ -58,7 +58,7 @@ export default function VideoUpload({ onSubmit }) {
       preserveBgm,
       hitlMode
     })
-    
+
     try {
       const formData = new FormData()
       formData.append('video', video)
@@ -66,7 +66,7 @@ export default function VideoUpload({ onSubmit }) {
       formData.append('dialect', dialect)
       formData.append('preserve_bgm', preserveBgm.toString())
       formData.append('hitl_mode', hitlMode.toString())
-      
+
       console.log('FormData prepared, calling onSubmit...')
       await onSubmit(formData)
       console.log('onSubmit completed successfully')
@@ -248,6 +248,20 @@ export default function VideoUpload({ onSubmit }) {
               </>
             )}
           </motion.button>
+
+          {/* Simulate Debug Button */}
+          {onSimulate && (
+            <motion.button
+              type="button"
+              onClick={onSimulate}
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+              className="w-full mt-3 py-3 px-6 rounded-xl flex items-center justify-center gap-2 text-sm border border-orange-500/50 text-orange-400 hover:bg-orange-500/10 transition-all"
+            >
+              <Bug className="w-4 h-4" />
+              Simulate (Debug Mode)
+            </motion.button>
+          )}
         </form>
       </div>
     </motion.div>

@@ -14,7 +14,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import numpy as np
 import soundfile as sf
 from pydub import AudioSegment
-import google.generativeai as genai
+import vertexai
+from vertexai.generative_models import GenerativeModel, Part, HarmCategory, HarmBlockThreshold
 import modal
 from fastapi import UploadFile
 
@@ -51,10 +52,15 @@ class DubbingProcessor:
         """Initialize processor."""
         self.jobs: Dict[str, JobStatus] = {}
         self.translations: Dict[str, Dict] = {}  # Store translations for HITL mode
-        self.genai_client = None
         self.bgm_separator_fn = None
         self.tts_class = None
         self.tts_instance = None
+        self.timestamp_aligner_class = None
+        self.timestamp_aligner = None
+        
+        # Initialize Vertex AI
+        vertexai.init(project="bubbly-lore-480912-s0", location="us-central1")
+        
         self.state_dir = Path(settings.upload_dir) / "job_state"
         self.state_dir.mkdir(parents=True, exist_ok=True)
         
@@ -110,7 +116,7 @@ class DubbingProcessor:
         except Exception as e:
             logger.error(f"Failed to load jobs: {e}")
         
-    async def test_connections(self, gemini_api_key: str) -> str:
+    async def test_connections(self) -> str:
         """Test API connections."""
         try:
             # Configure proxy if set in environment
@@ -119,13 +125,16 @@ class DubbingProcessor:
                 logger.info(f"Using proxy: HTTP_PROXY={os.getenv('HTTP_PROXY')}, HTTPS_PROXY={os.getenv('HTTPS_PROXY')}")
             
             # Test Gemini
-            genai.configure(api_key=gemini_api_key)
-            self.genai_client = genai
+            # Test Vertex AI (implicit via init)
+            # genai.configure(api_key=gemini_api_key) - Removed
+            # self.genai_client = genai - Removed
             
             # Test Modal
             self.bgm_separator_fn = modal.Function.from_name("bgm-separator-app", "separate")
             self.tts_class = modal.Cls.from_name("indicf5-official", "IndicF5TTS")
             self.tts_instance = self.tts_class()
+            self.timestamp_aligner_class = modal.Cls.from_name("audio-to-srt", "AudioToSRT")
+            self.timestamp_aligner = self.timestamp_aligner_class()
             
             return "All connections successful"
         except TimeoutError as e:
@@ -139,8 +148,7 @@ class DubbingProcessor:
         target_language: str,
         dialect: str,
         preserve_bgm: bool,
-        hitl_mode: bool,
-        gemini_api_key: str
+        hitl_mode: bool
     ) -> str:
         """Create a new dubbing job."""
         job_id = str(uuid.uuid4())
@@ -165,8 +173,7 @@ class DubbingProcessor:
                 "target_language": target_language,
                 "dialect": dialect,
                 "preserve_bgm": preserve_bgm,
-                "hitl_mode": hitl_mode,
-                "gemini_api_key": gemini_api_key
+                "hitl_mode": hitl_mode
             }
         )
         
@@ -174,6 +181,159 @@ class DubbingProcessor:
         self._save_job(job_id)
         
         return job_id
+    
+    async def create_simulated_job(
+        self,
+        video: any,
+        json_data: Dict,
+        target_language: str,
+        dialect: str,
+        preserve_bgm: bool = True
+    ) -> str:
+        """Create a simulated job with pre-provided JSON (bypasses Gemini)."""
+        job_id = str(uuid.uuid4())
+        
+        # Save video
+        video_path = Path(settings.upload_dir) / f"{job_id}_{video.filename}"
+        content = await video.read()
+        with open(video_path, "wb") as f:
+            f.write(content)
+        
+        # Create job status with simulated flag
+        self.jobs[job_id] = JobStatus(
+            job_id=job_id,
+            status="pending",
+            progress=0.0,
+            message="Simulated job created",
+            created_at=datetime.now(),
+            hitl_mode=False,  # Simulated jobs go straight through
+            translation_ready=False,
+            metadata={
+                "video_path": str(video_path),
+                "target_language": target_language,
+                "dialect": dialect,
+                "preserve_bgm": preserve_bgm,
+                "hitl_mode": False,
+                "simulated": True,
+                "simulated_json": json_data
+            }
+        )
+        
+        self._save_job(job_id)
+        return job_id
+    
+    async def process_simulated_job(self, job_id: str):
+        """Process a simulated job - skips Gemini, uses provided JSON."""
+        job = self.jobs.get(job_id)
+        if not job:
+            return
+        
+        try:
+            self._update_job(job_id, status="processing", message="Initializing Modal connections...", progress=0.05)
+            
+            # Initialize Modal connections if not already done
+            if not self.tts_instance or not self.timestamp_aligner:
+                logger.info("Initializing Modal connections for simulated job...")
+                try:
+                    self.bgm_separator_fn = modal.Function.from_name("bgm-separator-app", "separate")
+                    self.tts_class = modal.Cls.from_name("indicf5-official", "IndicF5TTS")
+                    self.tts_instance = self.tts_class()
+                    self.timestamp_aligner_class = modal.Cls.from_name("audio-to-srt", "AudioToSRT")
+                    self.timestamp_aligner = self.timestamp_aligner_class()
+                    logger.info("Modal connections initialized successfully")
+                except Exception as e:
+                    logger.error(f"Failed to initialize Modal: {e}")
+                    raise
+            
+            self._update_job(job_id, status="processing", message="Processing simulated job...", progress=0.1)
+            
+            metadata = job.metadata
+            video_path = metadata["video_path"]
+            target_language = metadata["target_language"]
+            preserve_bgm = metadata.get("preserve_bgm", True)
+            json_result = metadata.get("simulated_json", {})
+            
+            # Extract audio
+            self._update_job(job_id, message="Extracting audio...", progress=0.2)
+            audio_path = self._extract_audio(video_path)
+            
+            # BGM separation if needed
+            bgm_path = None
+            vocals_path = audio_path
+            if preserve_bgm:
+                self._update_job(job_id, message="Separating BGM...", progress=0.3)
+                try:
+                    bgm_path, vocals_path = self._separate_bgm(audio_path)
+                except Exception as e:
+                    logger.warning(f"BGM separation failed: {e}, continuing without")
+                    vocals_path = audio_path
+            
+            # Normalize JSON structure
+            if isinstance(json_result, list) and len(json_result) == 1:
+                json_result = json_result[0]
+            
+            # Extract source language for alignment
+            source_language = "english"
+            if isinstance(json_result, dict):
+                trans_metadata = json_result.get("translation_metadata", {})
+                source_language = trans_metadata.get("source_language", "english")
+            
+            logger.info(f"Simulated job: source_language={source_language}, target_language={target_language}")
+            
+            # Align timestamps using Modal
+            self._update_job(job_id, message="Aligning timestamps...", progress=0.4)
+            json_result = self._align_timestamps(audio_path, json_result, source_language)
+            
+            # Store for debugging
+            metadata["json_result"] = json_result
+            metadata["vocals_path"] = vocals_path
+            metadata["bgm_path"] = bgm_path
+            metadata["audio_path"] = audio_path
+            
+            # Generate TTS
+            self._update_job(job_id, message="Generating dubbed audio...", progress=0.6)
+            tts_segments = self._process_tts_segments(json_result, vocals_path, job)
+            
+            self._update_job(job_id, progress=0.8)
+            
+            # Assemble hybrid audio
+            self._update_job(job_id, message="Assembling final audio (hybrid)...")
+            final_audio_path = self._assemble_hybrid(audio_path, bgm_path, tts_segments)
+            
+            self._update_job(job_id, progress=0.9)
+            
+            # Merge with video
+            self._update_job(job_id, message="Creating final video...")
+            final_video_path = self._merge_audio_video(video_path, final_audio_path)
+            
+            # Move to outputs
+            output_video = Path(settings.output_dir) / f"{job_id}_final.mp4"
+            output_audio = Path(settings.output_dir) / f"{job_id}_audio.wav"
+            
+            os.rename(final_video_path, output_video)
+            os.rename(final_audio_path, output_audio)
+            
+            # Update job with results
+            job.status = "completed"
+            job.progress = 1.0
+            job.message = "Simulated dubbing completed!"
+            job.video_url = f"/outputs/{output_video.name}"
+            job.audio_url = f"/outputs/{output_audio.name}"
+            job.completed_at = datetime.now()
+            
+            self._save_job(job_id)
+            self._cleanup_temp_files([video_path, audio_path])
+            
+            logger.info(f"Simulated job {job_id} completed successfully")
+            
+        except Exception as e:
+            logger.error(f"Simulated job {job_id} failed: {e}", exc_info=True)
+            self._update_job(
+                job_id,
+                status="failed",
+                message=f"Processing failed: {str(e)}",
+                error=str(e)
+            )
     
     async def get_job_status(self, job_id: str) -> Optional[JobStatus]:
         """Get job status."""
@@ -193,10 +353,9 @@ class DubbingProcessor:
             target_language = metadata["target_language"]
             dialect = metadata["dialect"]
             preserve_bgm = metadata["preserve_bgm"]
-            gemini_api_key = metadata["gemini_api_key"]
             
             # Setup connections
-            await self.test_connections(gemini_api_key)
+            await self.test_connections()
             
             # Extract audio
             self._update_job(job_id, message="Extracting audio...", progress=0.2)
@@ -217,13 +376,30 @@ class DubbingProcessor:
                     json_result = gemini_future.result()
                     bgm_path, vocals_path = bgm_future.result()
                 
-                self._update_job(job_id, progress=0.5)
+                self._update_job(job_id, progress=0.45)
             else:
                 self._update_job(job_id, message="Processing translation...", progress=0.3)
                 json_result = self._call_gemini(audio_path, target_language, dialect)
                 vocals_path = audio_path
                 bgm_path = None
-                self._update_job(job_id, progress=0.5)
+                self._update_job(job_id, progress=0.45)
+            
+            # Extract source language from Gemini response for alignment
+            # The aligner works on original_text which is in the source language
+            source_language = "english"  # default fallback
+            if isinstance(json_result, dict):
+                trans_metadata = json_result.get("translation_metadata", {})
+                source_language = trans_metadata.get("source_language", "english")
+            elif isinstance(json_result, list) and len(json_result) > 0:
+                trans_metadata = json_result[0].get("translation_metadata", {})
+                source_language = trans_metadata.get("source_language", "english")
+            
+            logger.info(f"Detected source language for alignment: {source_language}")
+            
+            # Align timestamps using Modal timestamp aligner with SOURCE language
+            self._update_job(job_id, message="Aligning timestamps...", progress=0.48)
+            json_result = self._align_timestamps(audio_path, json_result, source_language)
+            self._update_job(job_id, progress=0.5)
             
             # Store intermediate data for HITL mode
             metadata["json_result"] = json_result
@@ -233,13 +409,35 @@ class DubbingProcessor:
             
             # Check if HITL mode - pause for review
             if metadata.get("hitl_mode"):
+                # Extract segments from the Gemini response
+                # The response structure is: {translation_metadata: {...}, speaker_profiles: [...], segments: [...]}
+                if isinstance(json_result, dict):
+                    segments_list = json_result.get("segments", [])
+                elif isinstance(json_result, list):
+                    segments_list = json_result
+                else:
+                    segments_list = []
+                
+                # Convert segments to the simplified format expected by TranslationSegment model
+                simplified_segments = []
+                for seg in segments_list:
+                    if isinstance(seg, dict):
+                        simplified_segments.append({
+                            "chunk_id": seg.get("chunk_id", 0),
+                            "start_time": seg.get("start_time", 0.0),
+                            "end_time": seg.get("end_time", 0.0),
+                            "original_text": seg.get("original_text", ""),
+                            "translated_text": seg.get("translated_text", ""),
+                            "speaker_id": seg.get("speaker_id", "spk_0")
+                        })
+                
                 # Store translation for review
                 self.translations[job_id] = {
-                    "segments": json_result.get("segments", json_result) if isinstance(json_result, dict) else json_result,
+                    "segments": simplified_segments,
                     "metadata": {
                         "target_language": target_language,
                         "dialect": dialect,
-                        "total_segments": len(json_result.get("segments", json_result) if isinstance(json_result, dict) else json_result)
+                        "total_segments": len(simplified_segments)
                     }
                 }
                 
@@ -263,12 +461,11 @@ class DubbingProcessor:
             
             self._update_job(job_id, progress=0.8)
             
-            # Assemble audio
-            self._update_job(job_id, message="Assembling final audio...")
-            if preserve_bgm:
-                final_audio_path = self._assemble_with_bgm(bgm_path, tts_segments)
-            else:
-                final_audio_path = self._assemble_without_bgm(audio_path, tts_segments)
+            # Assemble audio using HYBRID approach:
+            # - Original audio for gaps between segments (preserves natural sounds)
+            # - TTS + BGM only for speech timestamp ranges
+            self._update_job(job_id, message="Assembling final audio (hybrid)...")
+            final_audio_path = self._assemble_hybrid(audio_path, bgm_path, tts_segments)
             
             self._update_job(job_id, progress=0.9)
             
@@ -323,26 +520,18 @@ class DubbingProcessor:
         
         for attempt in range(max_retries):
             try:
-                # Upload audio with retry
-                logger.info(f"Uploading audio file (attempt {attempt + 1}/{max_retries}): {audio_path}")
+                # Read audio file bytes directly
+                logger.info(f"Reading audio file: {audio_path}")
+                with open(audio_path, "rb") as f:
+                    audio_bytes = f.read()
+
+                # Create Vertex AI Part
+                audio_part = Part.from_data(data=audio_bytes, mime_type="audio/wav")
                 
-                try:
-                    audio_file = self.genai_client.upload_file(path=audio_path)
-                    logger.info(f"Audio file uploaded successfully: {audio_file.name}")
-                except Exception as upload_error:
-                    if attempt < max_retries - 1:
-                        logger.warning(f"Upload failed (attempt {attempt + 1}), retrying in {retry_delay}s: {upload_error}")
-                        time.sleep(retry_delay)
-                        retry_delay *= 2  # Exponential backoff
-                        continue
-                    else:
-                        raise Exception(f"Failed to upload audio after {max_retries} attempts: {upload_error}")
-                
-                
-                # Call Gemini API
-                model = self.genai_client.GenerativeModel(
-                    model_name="models/gemini-2.5-pro",
-                    system_instruction= GEMINI_SYSTEM_PROMPT
+                # Instantiate Model
+                model = GenerativeModel(
+                    "gemini-2.5-pro",
+                    system_instruction=[GEMINI_SYSTEM_PROMPT]
                 )
                 
                 prompt = f"""
@@ -351,30 +540,48 @@ class DubbingProcessor:
                 - Dialect/Style: {dialect}
                 Generate complete JSON output.
                 """
-                logger.info(f"Calling Gemini API for translation to {target_language} ({dialect})")
+                logger.info(f"Calling Vertex AI for translation to {target_language} ({dialect})")
                 
                 try:
-                    response = model.generate_content([prompt, audio_file])
+                    # Generate content
+                    response = model.generate_content(
+                        [prompt, audio_part],
+                        generation_config={"response_mime_type": "application/json"}
+                    )
                 except Exception as api_error:
                     if attempt < max_retries - 1:
-                        logger.warning(f"API call failed (attempt {attempt + 1}), retrying in {retry_delay}s: {api_error}")
+                        logger.warning(f"Vertex AI call failed (attempt {attempt + 1}), retrying in {retry_delay}s: {api_error}")
                         time.sleep(retry_delay)
                         retry_delay *= 2
                         continue
                     else:
-                        raise Exception(f"Failed to call Gemini API after {max_retries} attempts: {api_error}")
+                        raise Exception(f"Failed to call Vertex AI after {max_retries} attempts: {api_error}")
                 
                 # Parse JSON
                 text = response.text.strip()
-                logger.info(f"Gemini response length: {len(text)} characters")
+                logger.info(f"Vertex AI response length: {len(text)} characters")
                 
+                # Basic cleanup if not already clean JSON
                 if text.startswith("```json"):
                     text = text[7:]
                 if text.endswith("```"):
                     text = text[:-3]
                 
                 text = text.strip()
-                result = json.loads(text)
+                try:
+                    result = json.loads(text)
+                except json.JSONDecodeError:
+                    # Fallback for potential raw text issues
+                    logger.warning("JSON parse failed, attempting loose parse")
+                    # simple heuristic fix if needed, but response_mime_type should handle it
+                    raise
+                
+                # Normalize response: Gemini sometimes returns [{"segments":...}] instead of {"segments":...}
+                # Unwrap list to get consistent dict structure
+                if isinstance(result, list) and len(result) == 1 and isinstance(result[0], dict):
+                    logger.info("Unwrapping single-item list response from Gemini")
+                    result = result[0]
+                
                 logger.info(f"Parsed JSON result type: {type(result)}")
                 
                 return result
@@ -388,6 +595,128 @@ class DubbingProcessor:
                 else:
                     logger.error(f"Gemini API error after {max_retries} attempts: {e}", exc_info=True)
                     raise
+    
+    def _parse_srt(self, srt_content: str) -> List[Tuple[float, float, str]]:
+        """
+        Parse SRT content into a list of (start_time, end_time, text) tuples.
+        """
+        import re
+        
+        segments = []
+        
+        # Regex to match SRT blocks:
+        # Number
+        # Time --> Time
+        # Text
+        # Blank line
+        
+        # Split by double newlines or more to separate blocks roughly
+        blocks = re.split(r'\n\s*\n', srt_content.strip())
+        
+        for block in blocks:
+            lines = block.strip().split('\n')
+            if len(lines) >= 3:
+                # Line 0 is the index (ignored)
+                # Line 1 is timestamps
+                times = lines[1]
+                # Line 2 onwards is text
+                text = " ".join(lines[2:]).strip()
+                
+                # Parse timestamps (00:00:00,000 --> 00:00:00,000)
+                time_match = re.match(r'(\d{2}):(\d{2}):(\d{2}),(\d{3})\s-->\s(\d{2}):(\d{2}):(\d{2}),(\d{3})', times)
+                
+                if time_match:
+                    h1, m1, s1, ms1, h2, m2, s2, ms2 = map(int, time_match.groups())
+                    
+                    start_seconds = h1 * 3600 + m1 * 60 + s1 + ms1 / 1000.0
+                    end_seconds = h2 * 3600 + m2 * 60 + s2 + ms2 / 1000.0
+                    
+                    segments.append((start_seconds, end_seconds, text))
+        
+        return segments
+    
+    def _align_timestamps(self, audio_path: str, json_result: Dict, source_language: str = "english") -> Dict:
+        """Call Modal timestamp aligner (AudioToSRT) to correct segment timestamps.
+        
+        Args:
+            audio_path: Path to the audio file
+            json_result: Gemini translation result containing segments with original_text
+            source_language: The language of the original audio/transcript (e.g., 'Telugu', 'Hindi')
+                           This is needed for proper forced alignment of the original_text.
+        """
+        try:
+            logger.info("Calling new AudioToSRT aligner to correct segment timings...")
+            
+            with open(audio_path, 'rb') as f:
+                audio_bytes = f.read()
+            
+            # Extract transcript text segments from JSON result
+            # Structure can be:
+            #   - dict: {"translation_metadata": {...}, "segments": [...]}
+            #   - list: [{"translation_metadata": {...}, "segments": [...]}] (wrapped response)
+            if isinstance(json_result, dict):
+                segments = json_result.get("segments", [])
+            elif isinstance(json_result, list) and len(json_result) > 0:
+                # List could be a wrapped response with nested segments
+                first_item = json_result[0]
+                if isinstance(first_item, dict) and "segments" in first_item:
+                    # It's a wrapped response: [{"segments": [...]}]
+                    segments = first_item.get("segments", [])
+                else:
+                    # It's already a list of segments
+                    segments = json_result
+            else:
+                logger.warning("Invalid JSON structure for alignment")
+                return json_result
+                
+            if not segments:
+                logger.warning("No segments to align")
+                return json_result
+            
+            logger.info(f"Extracted {len(segments)} segments for alignment")
+            transcript_list = [seg.get("original_text", "") for seg in segments]
+            
+            # Call remote Modal function
+            # The method signature is: generate_srt(audio_bytes, transcript, language)
+            # Pass source_language since alignment is done on original_text (source language)
+            logger.info(f"Calling Modal AudioToSRT with language: {source_language}")
+            srt_output = self.timestamp_aligner.generate_srt.remote(
+                audio_bytes=audio_bytes,
+                transcript=transcript_list,
+                language=source_language
+            )
+            
+            logger.info(f"Received SRT output of length {len(srt_output)}")
+            
+            # Parse SRT to get exact timestamps
+            aligned_segments_data = self._parse_srt(srt_output)
+            
+            # Check if we have matching segment counts
+            if len(aligned_segments_data) != len(segments):
+                logger.warning(f"Alignment mismatch: JSON has {len(segments)} segments, SRT has {len(aligned_segments_data)}. Using best effort mapping.")
+            
+            # Update timestamps in the original JSON
+            # We assume the order is preserved as we passed the transcript array
+            for i, seg in enumerate(segments):
+                if i < len(aligned_segments_data):
+                    start, end, text = aligned_segments_data[i]
+                    
+                    # Update times
+                    seg["start_time"] = start
+                    seg["end_time"] = end
+                    seg["duration"] = end - start
+                    
+                    # Optional: Verify text match logic could go here, but strict order is usually safer 
+                    # with forced alignment on provided transcript
+            
+            logger.info(f"Timestamp alignment complete. Updated {min(len(segments), len(aligned_segments_data))} segments.")
+            return json_result
+            
+        except Exception as e:
+            logger.error(f"Timestamp alignment failed: {e}", exc_info=True)
+            # Return original result if alignment fails (graceful degradation)
+            logger.warning("Continuing with original timestamps from Gemini")
+            return json_result
     
     def _separate_bgm(self, audio_path: str) -> Tuple[str, str]:
         """Separate BGM using Modal."""
@@ -427,11 +756,28 @@ class DubbingProcessor:
             try:
                 # Parse segment data
                 if isinstance(segment, dict):
+                    # Check if segment is dubbable - skip paralinguistic elements
+                    is_dubbable = segment.get("is_dubbable", True)
+                    if not is_dubbable:
+                        logger.info(f"Skipping non-dubbable segment {i+1}: {segment.get('paralinguistic_type', 'unknown')}")
+                        return None
+                    
                     start_time = segment.get("start_time")
                     end_time = segment.get("end_time")
-                    translated_text = segment.get("translated_text")
                     original_text = segment.get("original_text", "")
                     chunk_id = segment.get("chunk_id", i)
+                    
+                    # Handle multiple possible translation field names
+                    # Priority: translated_text > adjusted_translation > transliterated_text
+                    translated_text = segment.get("translated_text")
+                    if not translated_text:
+                        translated_text = segment.get("adjusted_translation")
+                    if not translated_text:
+                        translated_text = segment.get("transliterated_text")
+                    
+                    if not translated_text:
+                        logger.warning(f"No translation found for segment {i+1}, skipping")
+                        return None
                 else:
                     start_time = segment[1]
                     end_time = segment[2]
@@ -594,6 +940,122 @@ class DubbingProcessor:
         """Assemble audio without BGM - uses same logic as with BGM."""
         # When no BGM separation, use the original audio as base
         return self._assemble_with_bgm(audio_path, tts_segments)
+    
+    def _assemble_hybrid(self, original_audio_path: str, bgm_path: str, tts_segments: List[Dict]) -> str:
+        """
+        Hybrid assembly for maximum realism:
+        - Keep ORIGINAL audio for gaps between segments (preserves natural sounds/ambience)
+        - Use TTS + BGM only for speech timestamp ranges
+        
+        Args:
+            original_audio_path: Full original audio with all sounds
+            bgm_path: BGM-only track (can be None if no separation done)
+            tts_segments: List of {start_time, end_time, tts_audio_path}
+        """
+        try:
+            original = AudioSegment.from_wav(original_audio_path)
+            
+            # If no BGM path, use silence as BGM (TTS only for speech parts)
+            if bgm_path and os.path.exists(bgm_path):
+                bgm = AudioSegment.from_wav(bgm_path)
+                # Reduce BGM volume slightly
+                bgm = bgm - 6  # Reduce by 6dB
+            else:
+                bgm = AudioSegment.silent(duration=len(original), frame_rate=original.frame_rate)
+            
+            # Match BGM length to original
+            if len(bgm) < len(original):
+                bgm = bgm + AudioSegment.silent(duration=len(original) - len(bgm))
+            elif len(bgm) > len(original):
+                bgm = bgm[:len(original)]
+            
+            sorted_segs = sorted(tts_segments, key=lambda x: x["start_time"])
+            
+            if not sorted_segs:
+                logger.warning("No TTS segments to assemble")
+                # Just return original
+                final_path = f"final_dubbed_audio_{int(time.time())}.wav"
+                original.export(final_path, format="wav", parameters=["-ar", "44100"])
+                return final_path
+            
+            final = AudioSegment.empty()
+            current_pos_ms = 0
+            
+            for seg in sorted_segs:
+                start_ms = int(seg["start_time"] * 1000)
+                end_ms = int(seg["end_time"] * 1000)
+                tts_path = seg.get("tts_audio_path")
+                
+                if not tts_path or not os.path.exists(tts_path):
+                    logger.warning(f"TTS audio not found: {tts_path}, skipping segment")
+                    continue
+                
+                tts_audio = AudioSegment.from_wav(tts_path)
+                
+                # 1. Add ORIGINAL audio for gap before this segment
+                if start_ms > current_pos_ms:
+                    gap = original[current_pos_ms:start_ms]
+                    final += gap
+                    logger.debug(f"Added original audio gap: {current_pos_ms}ms - {start_ms}ms")
+                
+                # 2. Add TTS + BGM for this segment
+                segment_duration_ms = end_ms - start_ms
+                bgm_slice = bgm[start_ms:end_ms]
+                
+                # Match TTS format to BGM
+                if tts_audio.frame_rate != bgm_slice.frame_rate:
+                    tts_audio = tts_audio.set_frame_rate(bgm_slice.frame_rate)
+                if tts_audio.channels != bgm_slice.channels:
+                    tts_audio = tts_audio.set_channels(bgm_slice.channels)
+                
+                # Adjust TTS volume
+                tts_audio = tts_audio - 2  # Reduce by 2dB
+                
+                # Trim or pad TTS to match segment duration
+                if len(tts_audio) > len(bgm_slice):
+                    tts_audio = tts_audio[:len(bgm_slice)]
+                elif len(tts_audio) < len(bgm_slice):
+                    # Pad with silence
+                    tts_audio = tts_audio + AudioSegment.silent(
+                        duration=len(bgm_slice) - len(tts_audio),
+                        frame_rate=tts_audio.frame_rate
+                    )
+                
+                # Mix TTS with BGM slice
+                mixed = bgm_slice.overlay(tts_audio)
+                final += mixed
+                logger.debug(f"Added TTS+BGM segment: {start_ms}ms - {end_ms}ms")
+                
+                current_pos_ms = end_ms
+                
+                # Clean up TTS file
+                try:
+                    os.remove(tts_path)
+                except:
+                    pass
+            
+            # 3. Add remaining ORIGINAL audio after last segment
+            if current_pos_ms < len(original):
+                final += original[current_pos_ms:]
+                logger.debug(f"Added trailing original audio: {current_pos_ms}ms - {len(original)}ms")
+            
+            # Normalize final audio
+            if len(final) > 0 and final.max > 0:
+                max_possible = final.max_possible_amplitude
+                headroom_db = 20 * np.log10(max_possible / final.max)
+                safe_gain = min(headroom_db - 1, 3)
+                if safe_gain > 0:
+                    final = final + safe_gain
+            
+            final_path = f"final_dubbed_audio_{int(time.time())}.wav"
+            final.export(final_path, format="wav", parameters=["-ar", "44100"])
+            
+            logger.info(f"Hybrid audio assembled: {final_path} ({len(final)/1000:.2f}s)")
+            return final_path
+            
+        except Exception as e:
+            logger.error(f"Hybrid audio assembly error: {e}", exc_info=True)
+            raise
     
     def _merge_audio_video(self, video_path: str, audio_path: str) -> str:
         """Merge audio with video using high-quality encoding."""

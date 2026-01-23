@@ -10,7 +10,6 @@ class DubbingRequest(BaseModel):
     dialect: str
     preserve_bgm: bool = True
     hitl_mode: bool = False  # Human-in-the-loop mode
-    gemini_api_key: str
 
 
 class TranslationSegment(BaseModel):
