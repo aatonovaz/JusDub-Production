@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
-import { Upload, Video, Globe, Code, Sparkles, ArrowLeft, Bug } from 'lucide-react'
+import { Upload, Video, Globe, Code, Sparkles, ArrowLeft, Bug, Music, Scan } from 'lucide-react'
 import { getLanguages } from '../api'
 
 export default function SimulateUpload({ onSubmit, onBack }) {
@@ -10,6 +10,7 @@ export default function SimulateUpload({ onSubmit, onBack }) {
     const [targetLanguage, setTargetLanguage] = useState('Hindi')
     const [dialect, setDialect] = useState('Delhi Hindi')
     const [preserveBgm, setPreserveBgm] = useState(true)
+    const [enableLipSync, setEnableLipSync] = useState(false)
     const [loading, setLoading] = useState(false)
     const [languages, setLanguages] = useState([])
     const [dialects, setDialects] = useState({})
@@ -84,6 +85,7 @@ export default function SimulateUpload({ onSubmit, onBack }) {
             formData.append('target_language', targetLanguage)
             formData.append('dialect', dialect)
             formData.append('preserve_bgm', preserveBgm.toString())
+            formData.append('enable_lip_sync', enableLipSync.toString())
 
             await onSubmit(formData)
         } catch (error) {
@@ -244,6 +246,57 @@ export default function SimulateUpload({ onSubmit, onBack }) {
                                     </option>
                                 ))}
                             </select>
+                        </div>
+                    </div>
+
+                    {/* Options */}
+                    <div className="space-y-3">
+                        {/* BGM Toggle */}
+                        <div className="glass rounded-lg p-4">
+                            <label className="flex items-center justify-between cursor-pointer">
+                                <div className="flex items-center gap-3">
+                                    <Music className="w-5 h-5 text-purple-400" />
+                                    <div>
+                                        <p className="font-medium">Keep the Music Alive</p>
+                                        <p className="text-sm text-gray-400">
+                                            Preserve the soul of your soundtrack
+                                        </p>
+                                    </div>
+                                </div>
+                                <div className="relative">
+                                    <input
+                                        type="checkbox"
+                                        checked={preserveBgm}
+                                        onChange={(e) => setPreserveBgm(e.target.checked)}
+                                        className="sr-only peer"
+                                    />
+                                    <div className="w-14 h-7 bg-gray-700 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-[4px] after:bg-white after:rounded-full after:h-6 after:w-6 after:transition-all peer-checked:bg-blue-600"></div>
+                                </div>
+                            </label>
+                        </div>
+
+                        {/* Lip-Sync Toggle */}
+                        <div className="glass rounded-lg p-4">
+                            <label className="flex items-center justify-between cursor-pointer">
+                                <div className="flex items-center gap-3">
+                                    <Scan className="w-5 h-5 text-cyan-400" />
+                                    <div>
+                                        <p className="font-medium">Sync the Lips</p>
+                                        <p className="text-sm text-gray-400">
+                                            AI-powered lip-sync for perfect mouth movements
+                                        </p>
+                                    </div>
+                                </div>
+                                <div className="relative">
+                                    <input
+                                        type="checkbox"
+                                        checked={enableLipSync}
+                                        onChange={(e) => setEnableLipSync(e.target.checked)}
+                                        className="sr-only peer"
+                                    />
+                                    <div className="w-14 h-7 bg-gray-700 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-cyan-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-[4px] after:bg-white after:rounded-full after:h-6 after:w-6 after:transition-all peer-checked:bg-cyan-600"></div>
+                                </div>
+                            </label>
                         </div>
                     </div>
 

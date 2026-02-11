@@ -57,6 +57,8 @@ class DubbingProcessor:
         self.tts_instance = None
         self.timestamp_aligner_class = None
         self.timestamp_aligner = None
+        self.lipsync_class = None
+        self.lipsync_instance = None
         
         # Initialize Vertex AI
         vertexai.init(project="bubbly-lore-480912-s0", location="us-central1")
@@ -135,6 +137,8 @@ class DubbingProcessor:
             self.tts_instance = self.tts_class()
             self.timestamp_aligner_class = modal.Cls.from_name("audio-to-srt", "AudioToSRT")
             self.timestamp_aligner = self.timestamp_aligner_class()
+            self.lipsync_class = modal.Cls.from_name("latentsync", "LatentSync")
+            self.lipsync_instance = self.lipsync_class()
             
             return "All connections successful"
         except TimeoutError as e:
@@ -148,7 +152,8 @@ class DubbingProcessor:
         target_language: str,
         dialect: str,
         preserve_bgm: bool,
-        hitl_mode: bool
+        hitl_mode: bool,
+        enable_lip_sync: bool = False
     ) -> str:
         """Create a new dubbing job."""
         job_id = str(uuid.uuid4())
@@ -173,7 +178,8 @@ class DubbingProcessor:
                 "target_language": target_language,
                 "dialect": dialect,
                 "preserve_bgm": preserve_bgm,
-                "hitl_mode": hitl_mode
+                "hitl_mode": hitl_mode,
+                "enable_lip_sync": enable_lip_sync
             }
         )
         
@@ -188,7 +194,8 @@ class DubbingProcessor:
         json_data: Dict,
         target_language: str,
         dialect: str,
-        preserve_bgm: bool = True
+        preserve_bgm: bool = True,
+        enable_lip_sync: bool = False
     ) -> str:
         """Create a simulated job with pre-provided JSON (bypasses Gemini)."""
         job_id = str(uuid.uuid4())
@@ -215,7 +222,8 @@ class DubbingProcessor:
                 "preserve_bgm": preserve_bgm,
                 "hitl_mode": False,
                 "simulated": True,
-                "simulated_json": json_data
+                "simulated_json": json_data,
+                "enable_lip_sync": enable_lip_sync
             }
         )
         
@@ -240,6 +248,8 @@ class DubbingProcessor:
                     self.tts_instance = self.tts_class()
                     self.timestamp_aligner_class = modal.Cls.from_name("audio-to-srt", "AudioToSRT")
                     self.timestamp_aligner = self.timestamp_aligner_class()
+                    self.lipsync_class = modal.Cls.from_name("latentsync", "LatentSync")
+                    self.lipsync_instance = self.lipsync_class()
                     logger.info("Modal connections initialized successfully")
                 except Exception as e:
                     logger.error(f"Failed to initialize Modal: {e}")
@@ -305,6 +315,15 @@ class DubbingProcessor:
             # Merge with video
             self._update_job(job_id, message="Creating final video...")
             final_video_path = self._merge_audio_video(video_path, final_audio_path)
+            
+            # Apply lip-sync if enabled
+            enable_lip_sync = metadata.get("enable_lip_sync", False)
+            if enable_lip_sync:
+                self._update_job(job_id, message="Applying AI lip-sync...", progress=0.95)
+                try:
+                    final_video_path = self._apply_lip_sync(final_video_path, final_audio_path)
+                except Exception as e:
+                    logger.warning(f"Lip-sync failed, continuing without: {e}")
             
             # Move to outputs
             output_video = Path(settings.output_dir) / f"{job_id}_final.mp4"
@@ -472,6 +491,15 @@ class DubbingProcessor:
             # Merge with video
             self._update_job(job_id, message="Creating final video...")
             final_video_path = self._merge_audio_video(video_path, final_audio_path)
+            
+            # Apply lip-sync if enabled
+            enable_lip_sync = metadata.get("enable_lip_sync", False)
+            if enable_lip_sync:
+                self._update_job(job_id, message="Applying AI lip-sync...", progress=0.95)
+                try:
+                    final_video_path = self._apply_lip_sync(final_video_path, final_audio_path)
+                except Exception as e:
+                    logger.warning(f"Lip-sync failed, continuing without: {e}")
             
             # Move to outputs
             output_video = Path(settings.output_dir) / f"{job_id}_final.mp4"
@@ -1077,6 +1105,38 @@ class DubbingProcessor:
         logger.info(f"Video merged successfully: {output_path}")
         return output_path
     
+    def _apply_lip_sync(self, video_path: str, audio_path: str) -> str:
+        """Apply AI lip-sync to the final dubbed video using Modal LatentSync."""
+        logger.info(f"Starting lip-sync on video: {video_path}")
+        
+        # Initialize lipsync if needed
+        if not self.lipsync_instance:
+            logger.info("Initializing LatentSync Modal connection...")
+            self.lipsync_class = modal.Cls.from_name("latentsync", "LatentSync")
+            self.lipsync_instance = self.lipsync_class()
+        
+        # Read video and audio bytes
+        with open(video_path, 'rb') as f:
+            video_bytes = f.read()
+        with open(audio_path, 'rb') as f:
+            audio_bytes = f.read()
+        
+        logger.info(f"Calling LatentSync auto_lipsync (video={len(video_bytes)} bytes, audio={len(audio_bytes)} bytes)")
+        
+        # Call Modal LatentSync - auto_lipsync handles single/multi-speaker detection
+        output_bytes = self.lipsync_instance.auto_lipsync.remote(
+            video_bytes=video_bytes,
+            audio_bytes=audio_bytes
+        )
+        
+        # Save lip-synced video
+        lipsync_path = video_path.replace('.mp4', '_lipsync.mp4')
+        with open(lipsync_path, 'wb') as f:
+            f.write(output_bytes)
+        
+        logger.info(f"Lip-sync completed: {lipsync_path} ({len(output_bytes)} bytes)")
+        return lipsync_path
+    
     def _cleanup_temp_files(self, files: List[str]):
         """Cleanup temporary files."""
         for file_path in files:
@@ -1170,6 +1230,15 @@ class DubbingProcessor:
             # Merge with video
             self._update_job(job_id, message="Creating final video...")
             final_video_path = self._merge_audio_video(video_path, final_audio_path)
+            
+            # Apply lip-sync if enabled
+            enable_lip_sync = metadata.get("enable_lip_sync", False)
+            if enable_lip_sync:
+                self._update_job(job_id, message="Applying AI lip-sync...", progress=0.95)
+                try:
+                    final_video_path = self._apply_lip_sync(final_video_path, final_audio_path)
+                except Exception as e:
+                    logger.warning(f"Lip-sync failed, continuing without: {e}")
             
             # Move to outputs
             output_video = Path(settings.output_dir) / f"{job_id}_final.mp4"

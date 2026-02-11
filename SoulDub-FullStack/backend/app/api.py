@@ -50,7 +50,8 @@ async def create_dubbing_job(
     target_language: str = Form(...),
     dialect: str = Form(...),
     preserve_bgm: str = Form("true"),
-    hitl_mode: str = Form("false")
+    hitl_mode: str = Form("false"),
+    enable_lip_sync: str = Form("false")
 ):
     """Create a new dubbing job."""
     logger.info(f"Received dubbing job request: video={video.filename}, lang={target_language}, dialect={dialect}, preserve_bgm={preserve_bgm}, hitl_mode={hitl_mode}")
@@ -59,8 +60,9 @@ async def create_dubbing_job(
         # Convert string booleans to actual booleans
         preserve_bgm_bool = preserve_bgm.lower() in ('true', '1', 'yes')
         hitl_mode_bool = hitl_mode.lower() in ('true', '1', 'yes')
+        enable_lip_sync_bool = enable_lip_sync.lower() in ('true', '1', 'yes')
         
-        logger.info(f"Converted booleans: preserve_bgm={preserve_bgm_bool}, hitl_mode={hitl_mode_bool}")
+        logger.info(f"Converted booleans: preserve_bgm={preserve_bgm_bool}, hitl_mode={hitl_mode_bool}, enable_lip_sync={enable_lip_sync_bool}")
         
         # Validate file
         if not video.filename.endswith(('.mp4', '.avi', '.mov', '.mkv')):
@@ -74,7 +76,8 @@ async def create_dubbing_job(
             target_language=target_language,
             dialect=dialect,
             preserve_bgm=preserve_bgm_bool,
-            hitl_mode=hitl_mode_bool
+            hitl_mode=hitl_mode_bool,
+            enable_lip_sync=enable_lip_sync_bool
         )
         
         logger.info(f"Job created with ID: {job_id}, starting background processing...")
@@ -170,6 +173,7 @@ async def simulate_dubbing(
     target_language: str = Form("Hindi"),
     dialect: str = Form("Delhi Hindi"),
     preserve_bgm: str = Form("true"),
+    enable_lip_sync: str = Form("false"),
 ):
     """
     Debug endpoint: simulate dubbing with manual JSON input.
@@ -191,6 +195,7 @@ async def simulate_dubbing(
             raise HTTPException(400, "Invalid video format")
         
         preserve_bgm_bool = preserve_bgm.lower() in ('true', '1', 'yes')
+        enable_lip_sync_bool = enable_lip_sync.lower() in ('true', '1', 'yes')
         
         # Create job with simulated JSON
         job_id = await processor.create_simulated_job(
@@ -198,7 +203,8 @@ async def simulate_dubbing(
             json_data=parsed_json,
             target_language=target_language,
             dialect=dialect,
-            preserve_bgm=preserve_bgm_bool
+            preserve_bgm=preserve_bgm_bool,
+            enable_lip_sync=enable_lip_sync_bool
         )
         
         logger.info(f"Simulated job created with ID: {job_id}")
