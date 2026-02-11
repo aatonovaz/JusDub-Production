@@ -307,14 +307,17 @@ class DubbingProcessor:
             self._update_job(job_id, progress=0.8)
             
             # Assemble hybrid audio
-            self._update_job(job_id, message="Assembling final audio (hybrid)...")
-            final_audio_path = self._assemble_hybrid(audio_path, bgm_path, tts_segments)
+            self._update_job(job_id, message="Time-warping video to match speech...")
+            warped_video, new_timeline = self._time_warp_video(video_path, tts_segments)
+            
+            self._update_job(job_id, message="Assembling final audio (time-warped)...", progress=0.85)
+            final_audio_path = self._assemble_hybrid_timewarped(audio_path, bgm_path, tts_segments, new_timeline)
             
             self._update_job(job_id, progress=0.9)
             
-            # Merge with video
+            # Merge warped video with assembled audio
             self._update_job(job_id, message="Creating final video...")
-            final_video_path = self._merge_audio_video(video_path, final_audio_path)
+            final_video_path = self._merge_audio_video(warped_video, final_audio_path)
             
             # Apply lip-sync if enabled
             enable_lip_sync = metadata.get("enable_lip_sync", False)
@@ -480,17 +483,20 @@ class DubbingProcessor:
             
             self._update_job(job_id, progress=0.8)
             
-            # Assemble audio using HYBRID approach:
-            # - Original audio for gaps between segments (preserves natural sounds)
-            # - TTS + BGM only for speech timestamp ranges
-            self._update_job(job_id, message="Assembling final audio (hybrid)...")
-            final_audio_path = self._assemble_hybrid(audio_path, bgm_path, tts_segments)
+            # Assemble audio using time-warped approach:
+            # - Time-warp video so speech segments match TTS duration
+            # - Assemble audio against new timeline
+            self._update_job(job_id, message="Time-warping video to match speech...")
+            warped_video, new_timeline = self._time_warp_video(video_path, tts_segments)
+            
+            self._update_job(job_id, message="Assembling final audio (time-warped)...", progress=0.85)
+            final_audio_path = self._assemble_hybrid_timewarped(audio_path, bgm_path, tts_segments, new_timeline)
             
             self._update_job(job_id, progress=0.9)
             
-            # Merge with video
+            # Merge warped video with assembled audio
             self._update_job(job_id, message="Creating final video...")
-            final_video_path = self._merge_audio_video(video_path, final_audio_path)
+            final_video_path = self._merge_audio_video(warped_video, final_audio_path)
             
             # Apply lip-sync if enabled
             enable_lip_sync = metadata.get("enable_lip_sync", False)
@@ -818,8 +824,8 @@ class DubbingProcessor:
                 # Extract reference audio segment
                 ref_audio_bytes = self._extract_segment_bytes(vocals_path, start_time, end_time)
                 
-                # Call Modal TTS with timeout handling
-                tts_bytes = self.tts_instance.synthesize_speech.remote(
+                # Call Modal TTS at natural 1x speed (no double inference)
+                tts_bytes = self.tts_instance.synthesize_speech_simple.remote(
                     translated_text, ref_audio_bytes, original_text
                 )
                 
@@ -828,12 +834,17 @@ class DubbingProcessor:
                 with open(tts_path, 'wb') as f:
                     f.write(tts_bytes)
                 
-                logger.info(f"Completed segment {i+1}/{total_segments}")
+                # Get actual TTS duration
+                tts_audio = AudioSegment.from_wav(tts_path)
+                tts_duration = len(tts_audio) / 1000.0  # in seconds
+                
+                logger.info(f"Completed segment {i+1}/{total_segments} (source={end_time-start_time:.2f}s, tts={tts_duration:.2f}s)")
                 
                 return {
                     "start_time": start_time,
                     "end_time": end_time,
                     "tts_audio_path": tts_path,
+                    "tts_duration": tts_duration,
                     "segment_id": chunk_id,
                     "index": i
                 }
@@ -1085,6 +1096,321 @@ class DubbingProcessor:
             logger.error(f"Hybrid audio assembly error: {e}", exc_info=True)
             raise
     
+    def _time_warp_video(self, video_path: str, tts_segments: List[Dict]) -> Tuple[str, List[Dict]]:
+        """
+        Time-warp video so each speech segment matches TTS duration.
+        Non-speech gaps remain at original speed.
+        
+        Returns:
+            Tuple of (warped_video_path, new_timeline) where new_timeline is 
+            a list of dicts with new_start, new_end, tts_audio_path, tts_duration
+        """
+        sorted_segs = sorted(tts_segments, key=lambda x: x["start_time"])
+        
+        # Get original video duration
+        probe = subprocess.run(
+            ['ffprobe', '-v', 'quiet', '-show_entries', 'format=duration',
+             '-of', 'default=noprint_wrappers=1:nokey=1', video_path],
+            capture_output=True, text=True, check=True
+        )
+        video_duration = float(probe.stdout.strip())
+        logger.info(f"Original video duration: {video_duration:.3f}s")
+        
+        # Build chunk list: alternating gaps and speech segments
+        chunks = []
+        current_time = 0.0
+        
+        for seg in sorted_segs:
+            src_start = seg["start_time"]
+            src_end = seg["end_time"]
+            src_duration = src_end - src_start
+            tts_duration = seg.get("tts_duration", src_duration)
+            
+            # Gap before this segment (keep at 1x)
+            if src_start > current_time + 0.01:  # Small epsilon to avoid micro-gaps
+                chunks.append({
+                    "type": "gap",
+                    "src_start": current_time,
+                    "src_end": src_start,
+                    "speed_factor": 1.0,
+                    "output_duration": src_start - current_time
+                })
+            
+            # Speech segment (adjust speed)
+            if src_duration > 0 and tts_duration > 0:
+                speed_factor = src_duration / tts_duration
+                # Clamp speed factor to reasonable range (0.5x - 2.0x)
+                speed_factor = max(0.5, min(2.0, speed_factor))
+                output_duration = src_duration / speed_factor
+            else:
+                speed_factor = 1.0
+                output_duration = src_duration
+            
+            chunks.append({
+                "type": "speech",
+                "src_start": src_start,
+                "src_end": src_end,
+                "speed_factor": speed_factor,
+                "output_duration": output_duration,
+                "tts_audio_path": seg.get("tts_audio_path"),
+                "tts_duration": tts_duration,
+                "original_seg": seg
+            })
+            
+            current_time = src_end
+        
+        # Final gap after last segment
+        if current_time < video_duration - 0.01:
+            chunks.append({
+                "type": "gap",
+                "src_start": current_time,
+                "src_end": video_duration,
+                "speed_factor": 1.0,
+                "output_duration": video_duration - current_time
+            })
+        
+        # Log speed adjustments
+        for c in chunks:
+            if c["type"] == "speech":
+                logger.info(
+                    f"Speech [{c['src_start']:.2f}-{c['src_end']:.2f}] "
+                    f"speed={c['speed_factor']:.2f}x → output={c['output_duration']:.2f}s"
+                )
+        
+        # Extract and speed-adjust each chunk using ffmpeg
+        chunk_files = []
+        concat_list_path = f"concat_list_{int(time.time())}.txt"
+        
+        try:
+            for idx, chunk in enumerate(chunks):
+                chunk_path = f"chunk_{idx}_{int(time.time())}.mp4"
+                src_start = chunk["src_start"]
+                src_end = chunk["src_end"]
+                src_dur = src_end - src_start
+                
+                if src_dur < 0.01:
+                    continue
+                
+                if abs(chunk["speed_factor"] - 1.0) < 0.01:
+                    # No speed change needed - just extract the segment
+                    subprocess.run([
+                        'ffmpeg', '-y',
+                        '-ss', str(src_start),
+                        '-t', str(src_dur),
+                        '-i', video_path,
+                        '-c:v', 'libx264', '-preset', 'fast',
+                        '-an',  # No audio
+                        chunk_path
+                    ], check=True, capture_output=True)
+                else:
+                    # Apply speed adjustment via setpts filter
+                    # setpts = PTS * (1/speed_factor) for video
+                    pts_factor = 1.0 / chunk["speed_factor"]
+                    subprocess.run([
+                        'ffmpeg', '-y',
+                        '-ss', str(src_start),
+                        '-t', str(src_dur),
+                        '-i', video_path,
+                        '-filter:v', f'setpts={pts_factor:.4f}*PTS',
+                        '-c:v', 'libx264', '-preset', 'fast',
+                        '-an',  # No audio  
+                        chunk_path
+                    ], check=True, capture_output=True)
+                
+                if os.path.exists(chunk_path) and os.path.getsize(chunk_path) > 0:
+                    chunk_files.append(chunk_path)
+                else:
+                    logger.warning(f"Chunk {idx} empty or missing, skipping")
+            
+            # Write concat list
+            with open(concat_list_path, 'w') as f:
+                for cf in chunk_files:
+                    # Use absolute path for concat
+                    abs_path = os.path.abspath(cf).replace('\\', '/')
+                    f.write(f"file '{abs_path}'\n")
+            
+            # Concatenate all chunks
+            warped_path = f"warped_video_{int(time.time())}.mp4"
+            subprocess.run([
+                'ffmpeg', '-y',
+                '-f', 'concat', '-safe', '0',
+                '-i', concat_list_path,
+                '-c:v', 'libx264', '-preset', 'fast',
+                '-an',
+                warped_path
+            ], check=True, capture_output=True)
+            
+            # Build new timeline mapping
+            new_timeline = []
+            new_current = 0.0
+            
+            for chunk in chunks:
+                if chunk["type"] == "speech":
+                    new_timeline.append({
+                        "new_start": new_current,
+                        "new_end": new_current + chunk["output_duration"],
+                        "old_start": chunk["src_start"],
+                        "old_end": chunk["src_end"],
+                        "tts_audio_path": chunk.get("tts_audio_path"),
+                        "tts_duration": chunk.get("tts_duration"),
+                        "speed_factor": chunk["speed_factor"]
+                    })
+                new_current += chunk["output_duration"]
+            
+            new_total = sum(c["output_duration"] for c in chunks)
+            logger.info(f"Time-warped video: {video_duration:.2f}s → {new_total:.2f}s ({warped_path})")
+            
+            return warped_path, new_timeline
+            
+        finally:
+            # Clean up chunk files
+            for cf in chunk_files:
+                try:
+                    os.remove(cf)
+                except:
+                    pass
+            try:
+                os.remove(concat_list_path)
+            except:
+                pass
+    
+    def _assemble_hybrid_timewarped(
+        self, original_audio_path: str, bgm_path: str, 
+        tts_segments: List[Dict], new_timeline: List[Dict]
+    ) -> str:
+        """
+        Assemble audio against the time-warped video timeline.
+        
+        - Gaps between speech segments: use original audio (untouched)  
+        - Speech segments: place TTS at full natural 1x duration + BGM overlay
+        
+        The new_timeline tells us where each speech segment lands in the warped video.
+        """
+        try:
+            original = AudioSegment.from_wav(original_audio_path)
+            
+            # Load or create BGM
+            if bgm_path and os.path.exists(bgm_path):
+                bgm = AudioSegment.from_wav(bgm_path)
+                bgm = bgm - 6  # Reduce by 6dB
+            else:
+                bgm = AudioSegment.silent(duration=len(original), frame_rate=original.frame_rate)
+            
+            # Sort timeline by new_start
+            sorted_timeline = sorted(new_timeline, key=lambda x: x["new_start"])
+            
+            # Also sort original tts_segments for gap audio extraction
+            sorted_orig_segs = sorted(tts_segments, key=lambda x: x["start_time"])
+            
+            final = AudioSegment.empty()
+            current_new_pos_ms = 0
+            current_orig_pos_ms = 0  # Tracks position in the ORIGINAL audio for gaps
+            
+            for i, entry in enumerate(sorted_timeline):
+                new_start_ms = int(entry["new_start"] * 1000)
+                new_end_ms = int(entry["new_end"] * 1000)
+                old_start_ms = int(entry["old_start"] * 1000)
+                old_end_ms = int(entry["old_end"] * 1000)
+                tts_path = entry.get("tts_audio_path")
+                
+                # 1. Add ORIGINAL audio for gap before this segment
+                if new_start_ms > current_new_pos_ms:
+                    # Gap in new timeline corresponds to same gap in original
+                    gap_duration_ms = new_start_ms - current_new_pos_ms
+                    gap_original = original[current_orig_pos_ms:current_orig_pos_ms + gap_duration_ms]
+                    
+                    # Pad if gap_original is shorter
+                    if len(gap_original) < gap_duration_ms:
+                        gap_original = gap_original + AudioSegment.silent(
+                            duration=gap_duration_ms - len(gap_original),
+                            frame_rate=original.frame_rate
+                        )
+                    
+                    final += gap_original
+                    logger.debug(f"Added original audio gap: {current_new_pos_ms}ms - {new_start_ms}ms")
+                
+                # 2. Add TTS audio at full natural duration for speech segment
+                if tts_path and os.path.exists(tts_path):
+                    tts_audio = AudioSegment.from_wav(tts_path)
+                    
+                    # Match format
+                    if tts_audio.frame_rate != original.frame_rate:
+                        tts_audio = tts_audio.set_frame_rate(original.frame_rate)
+                    if tts_audio.channels != original.channels:
+                        tts_audio = tts_audio.set_channels(original.channels)
+                    
+                    tts_audio = tts_audio - 2  # Reduce by 2dB
+                    
+                    segment_duration_ms = new_end_ms - new_start_ms
+                    
+                    # Get BGM slice from original position, time-stretch to match TTS duration
+                    bgm_slice = bgm[old_start_ms:old_end_ms]
+                    if len(bgm_slice) > 0 and segment_duration_ms > 0:
+                        # Simple time-stretch: change frame rate to adjust duration
+                        bgm_stretch_ratio = len(bgm_slice) / segment_duration_ms if segment_duration_ms > 0 else 1.0
+                        if abs(bgm_stretch_ratio - 1.0) > 0.01:
+                            new_frame_rate = int(bgm_slice.frame_rate * bgm_stretch_ratio)
+                            new_frame_rate = max(8000, min(96000, new_frame_rate))
+                            bgm_slice = bgm_slice._spawn(bgm_slice.raw_data, overrides={
+                                "frame_rate": new_frame_rate
+                            }).set_frame_rate(original.frame_rate)
+                    
+                    # Trim or pad TTS to match the segment slot
+                    if len(tts_audio) > segment_duration_ms:
+                        tts_audio = tts_audio[:segment_duration_ms]
+                    elif len(tts_audio) < segment_duration_ms:
+                        tts_audio = tts_audio + AudioSegment.silent(
+                            duration=segment_duration_ms - len(tts_audio),
+                            frame_rate=tts_audio.frame_rate
+                        )
+                    
+                    # Match BGM slice length to TTS
+                    if len(bgm_slice) > segment_duration_ms:
+                        bgm_slice = bgm_slice[:segment_duration_ms]
+                    elif len(bgm_slice) < segment_duration_ms:
+                        bgm_slice = bgm_slice + AudioSegment.silent(
+                            duration=segment_duration_ms - len(bgm_slice),
+                            frame_rate=original.frame_rate
+                        )
+                    
+                    # Mix TTS with BGM
+                    mixed = bgm_slice.overlay(tts_audio)
+                    final += mixed
+                    logger.debug(f"Added TTS+BGM: {new_start_ms}ms - {new_end_ms}ms")
+                
+                current_new_pos_ms = new_end_ms
+                current_orig_pos_ms = old_end_ms
+                
+                # Clean up TTS file
+                try:
+                    if tts_path:
+                        os.remove(tts_path)
+                except:
+                    pass
+            
+            # 3. Add remaining ORIGINAL audio after last segment
+            if current_orig_pos_ms < len(original):
+                final += original[current_orig_pos_ms:]
+                logger.debug(f"Added trailing original audio from {current_orig_pos_ms}ms")
+            
+            # Normalize
+            if len(final) > 0 and final.max > 0:
+                max_possible = final.max_possible_amplitude
+                headroom_db = 20 * np.log10(max_possible / final.max)
+                safe_gain = min(headroom_db - 1, 3)
+                if safe_gain > 0:
+                    final = final + safe_gain
+            
+            final_path = f"final_dubbed_audio_{int(time.time())}.wav"
+            final.export(final_path, format="wav", parameters=["-ar", "44100"])
+            
+            logger.info(f"Time-warped audio assembled: {final_path} ({len(final)/1000:.2f}s)")
+            return final_path
+            
+        except Exception as e:
+            logger.error(f"Time-warped audio assembly error: {e}", exc_info=True)
+            raise
+    
     def _merge_audio_video(self, video_path: str, audio_path: str) -> str:
         """Merge audio with video using high-quality encoding."""
         output_path = video_path.replace('.mp4', f'_final_{int(time.time())}.mp4')
@@ -1218,18 +1544,18 @@ class DubbingProcessor:
             
             self._update_job(job_id, progress=0.8)
             
-            # Assemble audio
-            self._update_job(job_id, message="Assembling final audio...")
-            if preserve_bgm and bgm_path:
-                final_audio_path = self._assemble_with_bgm(bgm_path, tts_segments)
-            else:
-                final_audio_path = self._assemble_without_bgm(audio_path, tts_segments)
+            # Assemble audio with time-warped approach
+            self._update_job(job_id, message="Time-warping video to match speech...")
+            warped_video, new_timeline = self._time_warp_video(video_path, tts_segments)
+            
+            self._update_job(job_id, message="Assembling final audio (time-warped)...", progress=0.85)
+            final_audio_path = self._assemble_hybrid_timewarped(audio_path, bgm_path, tts_segments, new_timeline)
             
             self._update_job(job_id, progress=0.9)
             
-            # Merge with video
+            # Merge warped video with assembled audio
             self._update_job(job_id, message="Creating final video...")
-            final_video_path = self._merge_audio_video(video_path, final_audio_path)
+            final_video_path = self._merge_audio_video(warped_video, final_audio_path)
             
             # Apply lip-sync if enabled
             enable_lip_sync = metadata.get("enable_lip_sync", False)
