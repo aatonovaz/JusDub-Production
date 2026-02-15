@@ -44,8 +44,8 @@ const MobileSidebar = ({ onClose, links, user, onLogout }: Props) => {
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-5">
           <div className="flex items-center gap-2">
-            <img src="/logo.png" alt="Syncliq" className="w-8 h-8 rounded-lg object-contain" />
-            <span className="font-display text-xl font-bold text-gradient-hero">Syncliq</span>
+
+            <img src="/logo.jpg" alt="JusDub" className="h-8 w-auto object-contain" />
           </div>
           <motion.button
             onClick={onClose}

@@ -17,7 +17,7 @@ const HeroSection = () => {
   const videoRef = useRef<HTMLVideoElement>(null);
   // Persist sound preference across page navigations
   const [muted, setMuted] = useState(() => {
-    const saved = localStorage.getItem('syncliq_muted');
+    const saved = localStorage.getItem('jusdub_muted');
     return saved === null ? false : saved === 'true';
   });
 
@@ -35,13 +35,13 @@ const HeroSection = () => {
           .then(() => {
             // Autoplay with sound succeeded - keep sound on
             setMuted(false);
-            localStorage.setItem('syncliq_muted', 'false');
+            localStorage.setItem('jusdub_muted', 'false');
           })
           .catch(() => {
             // Autoplay with sound blocked by browser - fallback to muted
             video.muted = true;
             setMuted(true);
-            localStorage.setItem('syncliq_muted', 'true');
+            localStorage.setItem('jusdub_muted', 'true');
             video.play().catch(() => { });
           });
       }

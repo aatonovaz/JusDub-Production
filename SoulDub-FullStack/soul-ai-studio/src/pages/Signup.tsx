@@ -225,7 +225,7 @@ const Signup = () => {
               transition={{ delay: 0.6 }}
               className="relative z-20 text-center px-6"
             >
-              <h2 className="font-display text-2xl md:text-3xl font-bold text-gradient-hero mb-2">Join Syncliq</h2>
+              <h2 className="font-display text-2xl md:text-3xl font-bold text-gradient-hero mb-2">Join JusDub</h2>
               <p className="text-muted-foreground text-sm">AI-powered dubbing for everyone</p>
             </motion.div>
 

@@ -106,7 +106,7 @@ const ProcessingStep = ({ onComplete, projectId }: Props) => {
           <div className="w-3 h-3 rounded-full bg-destructive/60" />
           <div className="w-3 h-3 rounded-full bg-yellow-500/60" />
           <div className="w-3 h-3 rounded-full bg-green-500/60" />
-          <span className="ml-2 text-xs text-muted-foreground font-mono">syncliq-pipeline</span>
+          <span className="ml-2 text-xs text-muted-foreground font-mono">jusdub-pipeline</span>
         </div>
 
         {/* Terminal body */}

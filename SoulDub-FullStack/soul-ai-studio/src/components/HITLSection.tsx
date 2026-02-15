@@ -47,7 +47,7 @@ const HITLSection = () => {
                 <div className="w-3 h-3 rounded-full bg-yellow-500/70" />
                 <div className="w-3 h-3 rounded-full bg-green-500/70" />
               </div>
-              <span className="text-xs text-muted-foreground ml-3 font-mono">Syncliq Studio — Review Mode</span>
+              <span className="text-xs text-muted-foreground ml-3 font-mono">JusDub Studio — Review Mode</span>
             </div>
 
             {/* Segments */}

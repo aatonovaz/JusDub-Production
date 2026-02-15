@@ -12,7 +12,7 @@ const plans = [
     icon: Zap,
     price: "Free",
     period: "forever",
-    description: "Try Syncliq risk-free",
+    description: "Try JusDub risk-free",
     features: [
       "2 minutes / month",
       "Watermarked output",

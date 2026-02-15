@@ -43,11 +43,22 @@ const Dashboard = () => {
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"projects" | "api" | "settings">("projects");
+  const [apiKey, setApiKey] = useState<string | null>(null);
 
   useEffect(() => {
     loadProjects();
     refreshUser();
+    loadApiKey();
   }, []);
+
+  const loadApiKey = async () => {
+    try {
+      const key = await api.getApiKey();
+      setApiKey(key);
+    } catch (err) {
+      console.error("Failed to load API key", err);
+    }
+  };
 
   const loadProjects = async () => {
     try {
@@ -278,16 +289,48 @@ const Dashboard = () => {
                 <motion.button
                   whileHover={{ scale: 1.05 }}
                   whileTap={{ scale: 0.95 }}
+                  onClick={async () => {
+                    try {
+                      const key = await api.generateApiKey();
+                      setApiKey(key);
+                    } catch (err) {
+                      console.error("Failed to generate key", err);
+                    }
+                  }}
                   className="px-4 py-2 rounded-xl bg-primary/20 text-primary text-sm font-medium border border-primary/30 flex items-center gap-2"
                 >
-                  <Plus className="w-4 h-4" /> Generate Key
+                  <Plus className="w-4 h-4" /> {apiKey ? "Regenerate Key" : "Generate Key"}
                 </motion.button>
               </div>
-              <div className="rounded-xl bg-muted/20 p-6 text-center">
-                <Key className="w-8 h-8 text-muted-foreground/30 mx-auto mb-3" />
-                <p className="text-sm text-muted-foreground">No API keys generated yet</p>
-                <p className="text-xs text-muted-foreground/50 mt-1">API access available on Creator and Enterprise plans</p>
-              </div>
+
+              {apiKey ? (
+                <div className="rounded-xl bg-muted/20 p-6">
+                  <p className="text-sm text-muted-foreground mb-2">Your API Key</p>
+                  <div className="flex items-center gap-3">
+                    <code className="flex-1 bg-background/50 p-3 rounded-lg font-mono text-sm border border-border/30">
+                      {apiKey}
+                    </code>
+                    <button
+                      onClick={() => navigator.clipboard.writeText(apiKey)}
+                      className="p-2 hover:bg-white/10 rounded-lg transition-colors"
+                    >
+                      <Key className="w-5 h-5 text-primary" />
+                    </button>
+                  </div>
+                  <div className="mt-4 p-3 bg-yellow-500/10 border border-yellow-500/20 rounded-lg flex gap-3">
+                    <Zap className="w-5 h-5 text-yellow-500 flex-shrink-0" />
+                    <p className="text-xs text-yellow-500/90">
+                      Keep this key secret. It allows full access to your account programmatically.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-xl bg-muted/20 p-6 text-center">
+                  <Key className="w-8 h-8 text-muted-foreground/30 mx-auto mb-3" />
+                  <p className="text-sm text-muted-foreground">No API keys generated yet</p>
+                  <p className="text-xs text-muted-foreground/50 mt-1">Generate a key to access the SoulDub API</p>
+                </div>
+              )}
             </motion.div>
           )}
 

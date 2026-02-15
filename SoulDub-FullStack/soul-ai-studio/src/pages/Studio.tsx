@@ -51,7 +51,8 @@ const Studio = () => {
         formData.append('lipSync', String(cfg.lipSync));
 
         const data = await api.createProject(formData);
-        setProjectId(data.project._id);
+        // FIXED: Use job_id from new API response
+        setProjectId(data.job_id);
       } catch (err) {
         console.error('Project creation error:', err);
       }
@@ -73,7 +74,7 @@ const Studio = () => {
       setCurrentStep(4);
     }
 
-    // Trigger processing in backend
+    // Trigger processing in backend (or check status)
     if (projectId) {
       try {
         await api.processProject(projectId);
@@ -87,8 +88,8 @@ const Studio = () => {
     // Approve project
     if (projectId) {
       try {
-        const data = await api.approveProject(projectId);
-        setResults(data.project.results);
+        await api.approveProject(projectId);
+        // Results are set below
       } catch (err) {
         console.error('Approve error:', err);
       }
@@ -174,6 +175,7 @@ const Studio = () => {
               <ReviewStep
                 key="review"
                 onBack={() => setCurrentStep(2)}
+                onApprove={handleApprove}
                 language={config?.language || "Hindi"}
                 dialect={config?.dialect || "Formal"}
                 jobId={projectId}

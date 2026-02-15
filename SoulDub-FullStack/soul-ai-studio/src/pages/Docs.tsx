@@ -36,9 +36,9 @@ const sidebarSections = [
 const codeExamples: Record<string, { title: string; code: string; description: string }> = {
   introduction: {
     title: "Introduction",
-    description: "Syncliq API allows you to programmatically dub videos into 11+ Indian languages with neural voice synthesis and lip-sync.",
-    code: `// Syncliq API Base URL
-const API_BASE = "https://api.syncliq.com/v1";
+    description: "JusDub API allows you to programmatically dub videos into 11+ Indian languages with neural voice synthesis and lip-sync.",
+    code: `// JusDub API Base URL
+const API_BASE = "https://api.jusdub.com/v1";
 
 // Available Languages
 const LANGUAGES = [
@@ -50,9 +50,9 @@ const LANGUAGES = [
   quickstart: {
     title: "Quick Start",
     description: "Get started with just 3 API calls: upload, process, and download.",
-    code: `import { Syncliq } from '@syncliq/sdk';
+    code: `import { JusDub } from '@jusdub/sdk';
 
-const client = new Syncliq({ apiKey: 'your-api-key' });
+const client = new JusDub({ apiKey: 'your-api-key' });
 
 // 1. Upload video
 const project = await client.upload('./video.mp4', {
@@ -71,7 +71,7 @@ console.log('Done!', result.videoUrl);`,
     title: "Authentication",
     description: "All API requests require a Bearer token in the Authorization header.",
     code: `// Using Bearer Token
-fetch('https://api.syncliq.com/v1/projects', {
+fetch('https://api.jusdub.com/v1/projects', {
   headers: {
     'Authorization': 'Bearer YOUR_API_KEY',
     'Content-Type': 'application/json',

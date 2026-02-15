@@ -76,16 +76,8 @@ const Navbar = () => {
           <div className="max-w-7xl mx-auto flex items-center justify-between" ref={dropdownRef}>
             {/* Logo */}
             <Link to="/" className="flex items-center gap-2 group shrink-0">
-              <motion.img
-                src="/logo.png"
-                alt="Syncliq"
-                className="w-8 h-8 rounded-lg object-contain"
-                whileHover={{ rotate: 10, scale: 1.1 }}
-                transition={{ type: "spring", stiffness: 300 }}
-              />
-              <span className="font-display text-lg font-bold text-gradient-hero tracking-tight">
-                Syncliq
-              </span>
+
+              <img src="/logo.jpg" alt="JusDub" className="h-8 w-auto object-contain" />
             </Link>
 
             <div className="flex items-center gap-4">

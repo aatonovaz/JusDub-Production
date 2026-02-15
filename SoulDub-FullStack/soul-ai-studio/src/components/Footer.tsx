@@ -37,7 +37,7 @@ const socialLinks = [
   { icon: Twitter, href: "#", label: "Twitter" },
   { icon: Github, href: "#", label: "GitHub" },
   { icon: Linkedin, href: "#", label: "LinkedIn" },
-  { icon: Mail, href: "mailto:hello@syncliq.com", label: "Email" },
+  { icon: Mail, href: "mailto:hello@jusdub.com", label: "Email" },
 ];
 
 const Footer = () => {
@@ -74,14 +74,8 @@ const Footer = () => {
             transition={{ duration: 0.6 }}
           >
             <Link to="/" className="flex items-center gap-2.5 group mb-4">
-              <motion.img
-                src="/logo.png"
-                alt="Syncliq"
-                className="w-10 h-10 rounded-xl object-contain"
-                whileHover={{ rotate: 8, scale: 1.1 }}
-                transition={{ type: "spring", stiffness: 300 }}
-              />
-              <span className="font-display text-2xl font-bold text-gradient-hero">Syncliq</span>
+
+              <img src="/logo.jpg" alt="JusDub" className="h-10 w-auto object-contain" />
             </Link>
             <p className="text-sm text-muted-foreground max-w-[260px] leading-relaxed mb-5">
               AI-powered dubbing with human-quality results. Reach every audience, everywhere.
@@ -153,7 +147,7 @@ const Footer = () => {
           animate={isInView ? { opacity: 1 } : {}}
           transition={{ delay: 0.8, duration: 0.5 }}
         >
-          <span>© 2026 Syncliq. All rights reserved.</span>
+          <span>© 2026 AatonovaZ Technologies Private Limited</span>
           <div className="flex items-center gap-4">
             <Link to="/privacy" className="hover:text-foreground transition-colors">Privacy Policy</Link>
             <Link to="/terms" className="hover:text-foreground transition-colors">Terms and conditions</Link>
