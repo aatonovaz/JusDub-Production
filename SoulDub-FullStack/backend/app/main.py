@@ -9,11 +9,24 @@ from app.config import settings
 from app.api import router
 
 # Setup logging
+log_format = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format=log_format
 )
 logger = logging.getLogger(__name__)
+
+# Prevent duplicate startup messages (uvicorn.error has its own handler)
+logging.getLogger("uvicorn.error").propagate = False
+
+# Ensure access logs are visible with our format
+_access_logger = logging.getLogger("uvicorn.access")
+_access_logger.handlers = []
+_access_handler = logging.StreamHandler()
+_access_handler.setFormatter(logging.Formatter(log_format))
+_access_logger.addHandler(_access_handler)
+_access_logger.setLevel(logging.INFO)
+_access_logger.propagate = False
 
 # Create FastAPI app
 app = FastAPI(
@@ -43,6 +56,10 @@ app.mount("/outputs", StaticFiles(directory=settings.output_dir), name="outputs"
 # Include API router
 app.include_router(router, prefix="/api")
 
+# Include Auth router
+from app.routers import auth
+app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
+
 
 @app.get("/")
 async def root():
@@ -66,5 +83,7 @@ if __name__ == "__main__":
         "app.main:app",
         host=settings.host,
         port=settings.port,
-        reload=settings.reload
+        reload=settings.reload,
+        log_level=settings.log_level,
+        access_log=True
     )

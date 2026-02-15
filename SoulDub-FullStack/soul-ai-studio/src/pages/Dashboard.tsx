@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
@@ -6,16 +6,34 @@ import { api } from "@/services/api";
 import Navbar from "@/components/Navbar";
 import {
   BarChart3, Clock, Zap, FolderOpen, Plus, Trash2, Download,
-  LogOut, User, Key, CreditCard, ArrowRight, Film, Loader2
+  LogOut, User, Key, CreditCard, ArrowRight, Film, Loader2,
+  Volume2, FileJson, ChevronDown, ExternalLink
 } from "lucide-react";
+import { toast } from "sonner";
+import { AnimatePresence } from "framer-motion";
 
 interface Project {
   _id: string;
   name: string;
   targetLanguage: string;
+  dialect?: string;
   status: string;
   createdAt: string;
   originalFileName: string;
+  dubbedVideoUrl?: string;
+  dubbedAudioUrl?: string;
+  results?: any;
+}
+
+interface User {
+  id: string;
+  name: string;
+  email: string;
+  plan: string;
+  credits: number;
+  totalMinutesDubbed?: number;
+  projectsCompleted?: number;
+  projectsDeleted?: number;
 }
 
 const AnimatedCounter = ({ value, duration = 1500 }: { value: number; duration?: number }) => {
@@ -44,6 +62,7 @@ const Dashboard = () => {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"projects" | "api" | "settings">("projects");
   const [apiKey, setApiKey] = useState<string | null>(null);
+  const [expandedProject, setExpandedProject] = useState<string | null>(null);
 
   useEffect(() => {
     loadProjects();
@@ -76,11 +95,17 @@ const Dashboard = () => {
   };
 
   const handleDelete = async (id: string) => {
+    const confirmed = window.confirm("Are you sure you want to delete this project? This action cannot be undone.");
+    if (!confirmed) return;
+
     try {
       await api.deleteProject(id);
       setProjects(projects.filter(p => p._id !== id));
+      await refreshUser(); // Update deleted count in stats
+      toast.success("Project deleted");
     } catch (err) {
       console.error(err);
+      toast.error("Failed to delete project");
     }
   };
 
@@ -142,11 +167,12 @@ const Dashboard = () => {
           </div>
 
           {/* Stats Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-8">
             {[
               { icon: Clock, label: "Total Minutes Dubbed", value: user.totalMinutesDubbed || 0, suffix: " min", color: "primary" },
               { icon: Zap, label: "Credits Remaining", value: user.credits, suffix: " min", color: "accent" },
               { icon: FolderOpen, label: "Projects Completed", value: user.projectsCompleted || 0, suffix: "", color: "primary" },
+              { icon: Trash2, label: "Projects Deleted", value: user.projectsDeleted || 0, suffix: "", color: "red" },
             ].map((stat, i) => (
               <motion.div
                 key={i}
@@ -157,7 +183,9 @@ const Dashboard = () => {
                 className="rounded-2xl glass border border-border/30 p-6 relative overflow-hidden group"
               >
                 <div className="absolute inset-0 bg-gradient-to-br from-primary/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity" />
-                <stat.icon className={`w-6 h-6 mb-3 ${stat.color === 'accent' ? 'text-accent' : 'text-primary'}`} />
+                <stat.icon className={`w-6 h-6 mb-3 ${stat.color === 'accent' ? 'text-accent' :
+                  stat.color === 'red' ? 'text-red-400' : 'text-primary'
+                  }`} />
                 <p className="text-3xl font-bold mb-1">
                   <AnimatedCounter value={stat.value} />{stat.suffix}
                 </p>
@@ -230,44 +258,150 @@ const Dashboard = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {projects.map((project, i) => (
-                        <motion.tr
-                          key={project._id}
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          transition={{ delay: i * 0.05 }}
-                          className="border-b border-border/10 hover:bg-muted/5 transition-colors"
-                        >
-                          <td className="py-3 px-4">
-                            <p className="font-medium text-sm">{project.name}</p>
-                            <p className="text-xs text-muted-foreground">{project.originalFileName}</p>
-                          </td>
-                          <td className="py-3 px-4 text-sm">{project.targetLanguage}</td>
-                          <td className="py-3 px-4">
-                            <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${statusColor(project.status)}`}>
-                              {project.status}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-xs text-muted-foreground">
-                            {new Date(project.createdAt).toLocaleDateString()}
-                          </td>
-                          <td className="py-3 px-4 text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              {project.status === 'completed' && (
-                                <button className="p-1.5 rounded-lg text-muted-foreground hover:text-primary transition-colors">
-                                  <Download className="w-4 h-4" />
-                                </button>
+                      {projects.map((project, i) => {
+                        const isExpanded = expandedProject === project._id;
+                        const isCompleted = project.status === 'completed';
+
+                        const handleDownloadScores = () => {
+                          const scores = {
+                            project_id: project._id,
+                            project_name: project.name,
+                            target_language: project.targetLanguage,
+                            dialect: project.dialect || 'default',
+                            status: project.status,
+                            created_at: project.createdAt,
+                            ...(project.results || {}),
+                          };
+                          const blob = new Blob([JSON.stringify(scores, null, 2)], { type: 'application/json' });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `scores_${project.name.replace(/\s+/g, '_')}.json`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        };
+
+                        return (
+                          <React.Fragment key={project._id}>
+                            <motion.tr
+                              initial={{ opacity: 0 }}
+                              animate={{ opacity: 1 }}
+                              transition={{ delay: i * 0.05 }}
+                              onClick={() => isCompleted && setExpandedProject(isExpanded ? null : project._id)}
+                              className={`border-b border-border/10 transition-colors ${isCompleted ? 'cursor-pointer hover:bg-primary/5' : 'hover:bg-muted/5'
+                                } ${isExpanded ? 'bg-primary/5' : ''}`}
+                            >
+                              <td className="py-3 px-4">
+                                <p className="font-medium text-sm">{project.name}</p>
+                                <p className="text-xs text-muted-foreground">{project.originalFileName}</p>
+                              </td>
+                              <td className="py-3 px-4 text-sm">{project.targetLanguage}</td>
+                              <td className="py-3 px-4">
+                                <span className={`text-xs px-2.5 py-1 rounded-full font-medium ${statusColor(project.status)}`}>
+                                  {project.status}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-xs text-muted-foreground">
+                                {new Date(project.createdAt).toLocaleDateString()}
+                              </td>
+                              <td className="py-3 px-4 text-right">
+                                <div className="flex items-center justify-end gap-2">
+                                  {isCompleted && (
+                                    <motion.div
+                                      animate={{ rotate: isExpanded ? 180 : 0 }}
+                                      transition={{ duration: 0.2 }}
+                                      className="p-1.5 rounded-lg text-muted-foreground hover:text-primary transition-colors"
+                                    >
+                                      <ChevronDown className="w-4 h-4" />
+                                    </motion.div>
+                                  )}
+                                  <button
+                                    onClick={(e) => { e.stopPropagation(); handleDelete(project._id); }}
+                                    className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive transition-colors"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </td>
+                            </motion.tr>
+
+                            {/* Expanded download panel */}
+                            <AnimatePresence>
+                              {isExpanded && (
+                                <motion.tr
+                                  initial={{ opacity: 0, height: 0 }}
+                                  animate={{ opacity: 1, height: 'auto' }}
+                                  exit={{ opacity: 0, height: 0 }}
+                                  className="bg-primary/[0.03]"
+                                >
+                                  <td colSpan={5} className="px-4 py-4">
+                                    <div className="flex flex-wrap items-center gap-3">
+                                      {/* Download Video */}
+                                      {project.dubbedVideoUrl ? (
+                                        <a
+                                          href={project.dubbedVideoUrl}
+                                          download={`dubbed_${project.name}.mp4`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          onClick={(e) => e.stopPropagation()}
+                                          className="flex items-center gap-2 px-4 py-2.5 rounded-xl btn-gradient text-white text-sm font-medium hover:opacity-90 transition-opacity"
+                                        >
+                                          <Film className="w-4 h-4" />
+                                          Download Video
+                                        </a>
+                                      ) : (
+                                        <span className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-muted text-muted-foreground text-sm">
+                                          <Film className="w-4 h-4" />
+                                          Video unavailable
+                                        </span>
+                                      )}
+
+                                      {/* Download Audio */}
+                                      {project.dubbedAudioUrl ? (
+                                        <a
+                                          href={project.dubbedAudioUrl}
+                                          download={`dubbed_${project.name}.wav`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          onClick={(e) => e.stopPropagation()}
+                                          className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass border border-accent/40 text-accent text-sm font-medium hover:bg-accent/5 transition-colors"
+                                        >
+                                          <Volume2 className="w-4 h-4" />
+                                          Download Audio
+                                        </a>
+                                      ) : (
+                                        <span className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-muted text-muted-foreground text-sm">
+                                          <Volume2 className="w-4 h-4" />
+                                          Audio unavailable
+                                        </span>
+                                      )}
+
+                                      {/* Download Scores JSON */}
+                                      <button
+                                        onClick={(e) => { e.stopPropagation(); handleDownloadScores(); }}
+                                        className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass border border-border/40 text-foreground text-sm font-medium hover:bg-muted/10 transition-colors"
+                                      >
+                                        <FileJson className="w-4 h-4" />
+                                        Download Scores
+                                      </button>
+
+                                      {/* View in Studio */}
+                                      <Link
+                                        to={`/studio?project=${project._id}`}
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass border border-primary/30 text-primary text-sm font-medium hover:bg-primary/5 transition-colors ml-auto"
+                                      >
+                                        <ExternalLink className="w-4 h-4" />
+                                        View in Studio
+                                      </Link>
+                                    </div>
+                                  </td>
+                                </motion.tr>
                               )}
-                              <button
-                                onClick={() => handleDelete(project._id)}
-                                className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive transition-colors"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </td>
-                        </motion.tr>
-                      ))}
+                            </AnimatePresence>
+                          </React.Fragment>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

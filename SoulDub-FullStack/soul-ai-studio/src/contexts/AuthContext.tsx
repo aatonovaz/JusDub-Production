@@ -11,6 +11,7 @@ interface User {
   avatar: string;
   totalMinutesDubbed?: number;
   projectsCompleted?: number;
+  projectsDeleted?: number;
 }
 
 interface AuthContextType {
@@ -75,17 +76,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           avatar: data.avatar_url || '',
           totalMinutesDubbed: data.total_minutes_dubbed || 0,
           projectsCompleted: data.projects_completed || 0,
+          projectsDeleted: data.projects_deleted || 0,
         });
       } else {
-        // Fallback or create profile if missing (handled by trigger ideally)
-        setUser({
-          id: authUser.id,
-          name: authUser.user_metadata.full_name || authUser.email?.split('@')[0] || 'User',
-          email: authUser.email || '',
-          plan: 'Free',
-          credits: 10,
-          avatar: '',
-        });
+        // Create profile in DB if missing
+        const newProfile = await createProfile(authUser);
+        if (newProfile) {
+          setUser(newProfile);
+        } else {
+          // Memory fallback
+          setUser({
+            id: authUser.id,
+            name: authUser.user_metadata.full_name || authUser.email?.split('@')[0] || 'User',
+            email: authUser.email || '',
+            plan: 'Free',
+            credits: 10,
+            avatar: '',
+          });
+        }
       }
     } catch (error) {
       console.error('Error fetching profile:', error);
@@ -94,12 +102,49 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const createProfile = async (authUser: SupabaseUser) => {
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .insert({
+          id: authUser.id,
+          full_name: authUser.user_metadata.full_name || authUser.email?.split('@')[0] || 'User',
+          email: authUser.email,
+          avatar_url: authUser.user_metadata.avatar_url,
+          credits: 10,
+          plan: 'Free'
+        })
+        .select()
+        .single();
+
+      if (data) {
+        return {
+          id: authUser.id,
+          name: data.full_name,
+          email: authUser.email || '',
+          plan: data.plan,
+          credits: data.credits,
+          avatar: data.avatar_url,
+          totalMinutesDubbed: 0,
+          projectsCompleted: 0
+        };
+      }
+    } catch (e) {
+      console.error("Error creating profile:", e);
+    }
+    return null;
+  };
+
   const login = async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
     if (error) throw error;
+    // Immediately fetch profile so user state is set before navigation
+    if (data.user) {
+      await fetchProfile(data.user);
+    }
   };
 
   const register = async (name: string, email: string, password: string) => {

@@ -40,11 +40,34 @@ export const api = {
     if (!user) throw new Error('Not authenticated');
 
     // Check credits
-    const { data: profile } = await supabase
+    let { data: profile, error: profileError } = await supabase
       .from('profiles')
       .select('credits')
       .eq('id', user.id)
       .single();
+
+    // Handle missing profile (406/PGRST116)
+    if (profileError && (profileError.code === 'PGRST116' || profileError.message.includes('406'))) {
+      const { data: newProfile, error: createError } = await supabase
+        .from('profiles')
+        .insert({
+          id: user.id,
+          full_name: user.user_metadata.full_name || user.email?.split('@')[0] || 'User',
+          credits: 10, // Default starting credits
+          plan: 'Free'
+        })
+        .select('credits')
+        .single();
+
+      if (createError) {
+        console.error("Failed to create profile:", createError);
+        throw new Error('Failed to initialize user credits.');
+      }
+      profile = newProfile;
+    } else if (profileError) {
+      console.error("Profile fetch error:", profileError);
+      throw new Error('Failed to fetch user profile.');
+    }
 
     if (!profile || profile.credits < 1) {
       throw new Error('Insufficient credits. Please upgrade your plan.');
@@ -68,12 +91,12 @@ export const api = {
       user_id: user.id,
       name: formData.get('name'),
       status: 'processing', // or as returned
-      target_language: formData.get('targetLanguage'),
+      target_language: formData.get('target_language'),
       dialect: formData.get('dialect'),
       settings: {
-        bgmPreservation: formData.get('bgmPreservation'),
-        hitlMode: formData.get('hitlMode'),
-        lipSync: formData.get('lipSync')
+        bgmPreservation: formData.get('preserve_bgm'),
+        hitlMode: formData.get('hitl_mode'),
+        lipSync: formData.get('enable_lip_sync')
       }
     });
 
@@ -103,8 +126,11 @@ export const api = {
         status: p.status,
         createdAt: p.created_at,
         targetLanguage: p.target_language,
+        dialect: p.dialect,
         originalFileName: p.source_file_url?.split('/').pop() || p.name,
-        // ... map other fields
+        dubbedVideoUrl: p.target_file_url,
+        dubbedAudioUrl: p.results?.dubbed_audio_url,
+        results: p.results || null,
       }))
     };
   },
@@ -144,7 +170,14 @@ export const api = {
     return safeFetch(`${API_BASE}/job/${id}`, { headers: await getAuthHeaders() });
   },
 
+  getJobStatus: async (id: string) => {
+    return safeFetch(`${API_BASE}/job/${id}`, {
+      headers: await getAuthHeaders(),
+    });
+  },
+
   processProject: async (id: string) => {
+    // Return job status which includes processing info
     return safeFetch(`${API_BASE}/job/${id}`, {
       headers: await getAuthHeaders(),
     });
@@ -181,6 +214,19 @@ export const api = {
 
   deleteProject: async (id: string) => {
     await supabase.from('projects').delete().eq('id', id);
+    // Increment projects_deleted counter in profile
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('projects_deleted')
+        .eq('id', user.id)
+        .single();
+      await supabase
+        .from('profiles')
+        .update({ projects_deleted: (profile?.projects_deleted || 0) + 1 })
+        .eq('id', user.id);
+    }
     return { success: true };
   },
 
@@ -190,18 +236,25 @@ export const api = {
   },
 
   updateTranslation: async (jobId: string, segments: any[]) => {
+    const authHeaders = await getAuthHeaders();
     return safeFetch(`${API_BASE}/job/${jobId}/translation`, {
       method: 'POST',
-      headers: await getAuthHeaders(),
+      headers: {
+        ...authHeaders,
+        'Content-Type': 'application/json',
+      },
       body: JSON.stringify({ segments }),
     });
   },
 
   previewTTS: async (jobId: string, chunkId: number, text: string, speakerId: string = 'spk_0', forceRegenerate: boolean = false) => {
-    const headers = await getAuthHeaders();
+    const authHeaders = await getAuthHeaders();
     const response = await fetch(`${API_BASE}/job/${jobId}/preview-tts`, {
       method: 'POST',
-      headers,
+      headers: {
+        ...authHeaders,
+        'Content-Type': 'application/json',
+      },
       body: JSON.stringify({
         chunk_id: chunkId,
         text,
@@ -218,33 +271,35 @@ export const api = {
 
   // API Key Management
   getApiKey: async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('Not authenticated');
+    const { data: { session } } = await supabase.auth.getSession();
+    const token = session?.access_token;
+    if (!token) return null;
 
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('api_key')
-      .eq('id', user.id)
-      .single();
-
-    if (error && error.code !== 'PGRST116') throw error;
-    return data?.api_key || null;
+    try {
+      const res = await safeFetch(`${API_BASE}/auth/api-key`, {
+        method: "GET",
+        headers: {
+          "Authorization": `Bearer ${token}`
+        }
+      });
+      return res.api_key;
+    } catch {
+      return null;
+    }
   },
 
   generateApiKey: async () => {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error('Not authenticated');
+    const { data: { session } } = await supabase.auth.getSession();
+    const token = session?.access_token;
+    if (!token) throw new Error("Not authenticated");
 
-    const newKey = 'sk_live_' + Array.from(crypto.getRandomValues(new Uint8Array(24)))
-      .map(b => b.toString(16).padStart(2, '0'))
-      .join('');
+    const res = await safeFetch(`${API_BASE}/auth/generate-api-key`, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${token}`
+      }
+    });
 
-    const { error } = await supabase
-      .from('profiles')
-      .update({ api_key: newKey })
-      .eq('id', user.id);
-
-    if (error) throw error;
-    return newKey;
+    return res.api_key;
   },
 };

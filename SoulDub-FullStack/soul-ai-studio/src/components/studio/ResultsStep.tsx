@@ -8,6 +8,8 @@ interface Results {
   processingTime?: number;
   segmentsProcessed?: number;
   bgmStatus?: string;
+  videoUrl?: string; // Add video URL
+  audioUrl?: string; // Add audio URL
 }
 
 interface Props {
@@ -61,11 +63,10 @@ const CircularMeter = ({ value, max, label, target, unit }: { value: number; max
       </div>
       <p className="text-sm font-medium mt-2">{label}</p>
       <p className="text-[10px] text-muted-foreground">Target: {target}</p>
-      <span className={`text-[10px] px-2 py-0.5 rounded-full mt-1 ${
-        getBadge() === "Excellent" || getBadge() === "High" ? "bg-green-500/20 text-green-400" :
+      <span className={`text-[10px] px-2 py-0.5 rounded-full mt-1 ${getBadge() === "Excellent" || getBadge() === "High" ? "bg-green-500/20 text-green-400" :
         getBadge() === "Good" || getBadge() === "Medium" ? "bg-yellow-500/20 text-yellow-400" :
-        "bg-red-500/20 text-red-400"
-      }`}>
+          "bg-red-500/20 text-red-400"
+        }`}>
         {getBadge()}
       </span>
     </div>
@@ -101,6 +102,15 @@ const ResultsStep = ({ results, onReset }: Props) => {
   const processingTime = results?.processingTime || 45;
   const segmentsProcessed = results?.segmentsProcessed || 6;
   const bgmStatus = results?.bgmStatus || "Preserved";
+
+  // Use backend URL for media (handle both relative and absolute URLs)
+  const API_BASE = 'http://localhost:8000';
+  const videoUrl = results?.videoUrl
+    ? (results.videoUrl.startsWith('http') ? results.videoUrl : `${API_BASE}${results.videoUrl}`)
+    : null;
+  const audioUrl = results?.audioUrl
+    ? (results.audioUrl.startsWith('http') ? results.audioUrl : `${API_BASE}${results.audioUrl}`)
+    : null;
 
   return (
     <motion.div
@@ -139,16 +149,31 @@ const ResultsStep = ({ results, onReset }: Props) => {
         >
           <Film className="w-8 h-8 text-primary" />
           <p className="font-medium text-sm">Dubbed Video</p>
-          <div className="w-full h-32 rounded-xl bg-muted/30 flex items-center justify-center">
-            <span className="text-xs text-muted-foreground">Video Preview</span>
+          <div className="w-full h-48 rounded-xl bg-muted/30 flex items-center justify-center overflow-hidden">
+            {videoUrl ? (
+              <video controls className="w-full h-full object-cover">
+                <source src={videoUrl} type="video/mp4" />
+                Your browser does not support the video tag.
+              </video>
+            ) : (
+              <span className="text-xs text-muted-foreground">Video Preview</span>
+            )}
           </div>
-          <motion.button
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            className="w-full py-2.5 rounded-xl btn-gradient text-white text-sm font-medium flex items-center justify-center gap-2"
-          >
-            <Download className="w-4 h-4" /> Download Video
-          </motion.button>
+          {videoUrl ? (
+            <a href={videoUrl} download target="_blank" rel="noopener noreferrer" className="w-full">
+              <motion.button
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
+                className="w-full py-2.5 rounded-xl btn-gradient text-white text-sm font-medium flex items-center justify-center gap-2"
+              >
+                <Download className="w-4 h-4" /> Download Video
+              </motion.button>
+            </a>
+          ) : (
+            <button disabled className="w-full py-2.5 rounded-xl bg-muted text-muted-foreground text-sm font-medium flex items-center justify-center gap-2 cursor-not-allowed">
+              <Download className="w-4 h-4" /> Processing...
+            </button>
+          )}
         </motion.div>
 
         <motion.div
@@ -159,23 +184,36 @@ const ResultsStep = ({ results, onReset }: Props) => {
         >
           <Volume2 className="w-8 h-8 text-accent" />
           <p className="font-medium text-sm">Audio Track</p>
-          <div className="w-full h-32 rounded-xl bg-muted/30 flex items-center justify-center gap-[2px]">
+          <div className="w-full h-48 rounded-xl bg-muted/30 flex items-center justify-center gap-[2px] relative overflow-hidden">
+            {audioUrl ? (
+              <audio controls className="w-full px-4 absolute bottom-4">
+                <source src={audioUrl} type="audio/wav" />
+              </audio>
+            ) : null}
             {Array.from({ length: 30 }).map((_, i) => (
               <motion.div
                 key={i}
-                className="w-1 bg-accent/40 rounded-full"
+                className="w-1 bg-accent/40 rounded-full mb-8"
                 animate={{ height: [4, Math.random() * 24 + 4, 4] }}
                 transition={{ duration: 1.5, repeat: Infinity, delay: i * 0.05 }}
               />
             ))}
           </div>
-          <motion.button
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            className="w-full py-2.5 rounded-xl glass border border-accent/40 text-accent text-sm font-medium flex items-center justify-center gap-2 hover:bg-accent/5"
-          >
-            <Download className="w-4 h-4" /> Download Audio
-          </motion.button>
+          {audioUrl ? (
+            <a href={audioUrl} download target="_blank" rel="noopener noreferrer" className="w-full">
+              <motion.button
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
+                className="w-full py-2.5 rounded-xl glass border border-accent/40 text-accent text-sm font-medium flex items-center justify-center gap-2 hover:bg-accent/5"
+              >
+                <Download className="w-4 h-4" /> Download Audio
+              </motion.button>
+            </a>
+          ) : (
+            <button disabled className="w-full py-2.5 rounded-xl bg-muted text-muted-foreground text-sm font-medium flex items-center justify-center gap-2 cursor-not-allowed">
+              <Download className="w-4 h-4" /> Processing...
+            </button>
+          )}
         </motion.div>
       </div>
 

@@ -1,66 +1,144 @@
 import { useState, useEffect, useRef } from "react";
-import { motion } from "framer-motion";
-import { Terminal, Loader2 } from "lucide-react";
-
-const mockLogs = [
-  { msg: "> Initializing neural dubbing pipeline...", type: "info", delay: 500 },
-  { msg: "> Extracting audio stream from video...", type: "info", delay: 1200 },
-  { msg: "  ├─ Audio codec: AAC, 48kHz stereo", type: "info", delay: 800 },
-  { msg: "  └─ Duration: 2m 34s", type: "info", delay: 600 },
-  { msg: "✓ Audio extraction complete", type: "success", delay: 1000 },
-  { msg: "> Separating vocals from background elements...", type: "info", delay: 1500 },
-  { msg: "  ├─ Vocal isolation confidence: 98.7%", type: "info", delay: 800 },
-  { msg: "  └─ BGM preserved: Yes", type: "info", delay: 600 },
-  { msg: "✓ Vocal separation complete", type: "success", delay: 1000 },
-  { msg: "> Running Smart Context Translation engine...", type: "info", delay: 1500 },
-  { msg: "  ├─ Detected idioms: 3", type: "info", delay: 700 },
-  { msg: "  ├─ Cultural adaptations applied: 2", type: "info", delay: 700 },
-  { msg: "  └─ Translation segments: 24", type: "info", delay: 600 },
-  { msg: "✓ Translation complete", type: "success", delay: 1000 },
-  { msg: "> Aligning timestamps with neural model...", type: "info", delay: 1200 },
-  { msg: "  └─ Alignment accuracy: 99.2%", type: "info", delay: 800 },
-  { msg: "✓ Timestamp alignment complete", type: "success", delay: 800 },
-  { msg: "> Generating neural voice synthesis...", type: "info", delay: 2000 },
-  { msg: "  ├─ Voice model: High-Fidelity Neural v3", type: "info", delay: 600 },
-  { msg: "  └─ Emotion matching: Enabled", type: "info", delay: 600 },
-  { msg: "✓ Voice synthesis complete", type: "success", delay: 1000 },
-  { msg: "", type: "info", delay: 300 },
-  { msg: "═══════════════════════════════════════", type: "info", delay: 200 },
-  { msg: "✅ Pipeline complete! Ready for review.", type: "success", delay: 500 },
-];
+import { motion, AnimatePresence } from "framer-motion";
+import { Terminal, Loader2, Coffee } from "lucide-react";
+import { api } from "@/services/api";
 
 interface Props {
   onComplete: () => void;
   projectId?: string;
 }
 
+const funMessages = [
+  "🧠 Teaching our AI to pronounce 'Thiruvananthapuram' correctly...",
+  "⚡ Spinning up GPUs that cost more than your rent...",
+  "🎙️ Cloning voices... ethically, we promise.",
+  "🔬 Running 47 neural networks. Your laptop could never.",
+  "🎭 Training speech models on 10,000 hours of data... yours is next.",
+  "🧪 Converting phonemes to mel-spectrograms. Yes, that's a real thing.",
+  "🌍 Translating context, not just words. Google Translate is shaking.",
+  "🎵 Separating vocals from BGM with surgical precision...",
+  "⏱️ This would take a human translator 3 days. We do it in minutes.",
+  "🤖 Our model has 1.5B parameters. It's basically overqualified for this.",
+  "🎬 Aligning lip movements frame by frame. 30fps of pure dedication.",
+  "🔊 Generating speech that doesn't sound like a GPS from 2005...",
+  "📊 Processing audio at 24kHz. Your ears can't even tell the difference.",
+  "🧬 Matching vocal timbre, pitch, and emotion. No pressure.",
+  "💡 Fun fact: This pipeline has more stages than a rocket launch.",
+  "🎤 Voice cloning accuracy: 95%. That last 5% is called 'personality'.",
+  "🔥 Our TTS model generates audio 100x faster than real-time. You're welcome.",
+  "🎯 Syncing lips to audio with <2px error. Perfectionism has a cost.",
+  "☕ If you're bored, imagine explaining this tech stack at a dinner party.",
+  "🛸 Running inference on Modal's cloud GPUs. Somewhere, a data center is warming up.",
+];
+
 const ProcessingStep = ({ onComplete, projectId }: Props) => {
   const [logs, setLogs] = useState<{ msg: string; type: string }[]>([]);
   const [progress, setProgress] = useState(0);
   const [done, setDone] = useState(false);
+  const [funMsgIndex, setFunMsgIndex] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
+  const pollingRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Rotate fun messages every 4 seconds
+  useEffect(() => {
+    if (done) return;
+    const interval = setInterval(() => {
+      setFunMsgIndex(prev => (prev + 1) % funMessages.length);
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [done]);
+
+  // Simulated upload progress while waiting for projectId
+  useEffect(() => {
+    if (projectId) return; // Real polling takes over
+
+    const uploadMessages = [
+      { msg: "> Uploading video to server...", delay: 300 },
+      { msg: "> Analyzing video format and codec...", delay: 2000 },
+      { msg: "> Preparing neural pipeline...", delay: 4000 },
+      { msg: "> Initializing AI models...", delay: 6000 },
+    ];
+
+    const timers: NodeJS.Timeout[] = [];
+
+    // Add upload log messages at intervals
+    uploadMessages.forEach(({ msg, delay }) => {
+      timers.push(setTimeout(() => {
+        setLogs(prev => {
+          const lastLog = prev[prev.length - 1];
+          if (!lastLog || lastLog.msg !== msg) {
+            return [...prev, { msg, type: 'info' }];
+          }
+          return prev;
+        });
+      }, delay));
+    });
+
+    // Animate progress from 0 to ~15% during upload
+    let simProgress = 0;
+    const progressTimer = setInterval(() => {
+      simProgress += 0.3;
+      if (simProgress > 15) simProgress = 15;
+      setProgress(Math.round(simProgress));
+    }, 300);
+
+    return () => {
+      timers.forEach(t => clearTimeout(t));
+      clearInterval(progressTimer);
+    };
+  }, [projectId]);
 
   useEffect(() => {
-    let idx = 0;
-    let timeout: NodeJS.Timeout;
+    if (!projectId) return;
 
-    const addLog = () => {
-      if (idx >= mockLogs.length) {
-        setDone(true);
-        setTimeout(onComplete, 1500);
-        return;
+    const pollStatus = async () => {
+      try {
+        const status = await api.getJobStatus(projectId);
+
+        // Update progress — ensure it never goes backwards from simulated progress
+        const backendProgress = Math.round(status.progress * 100);
+        setProgress(prev => Math.max(prev, backendProgress));
+
+        // Add log if message changed or it's new
+        setLogs(prev => {
+          const lastLog = prev[prev.length - 1];
+          if (!lastLog || lastLog.msg !== status.message) {
+            return [...prev, { msg: `> ${status.message}`, type: 'info' }];
+          }
+          return prev;
+        });
+
+        if (status.status === 'completed' || status.status === 'downloaded') {
+          setDone(true);
+          setProgress(100);
+          setLogs(prev => [...prev, { msg: "✅ Processing complete!", type: 'success' }]);
+
+          if (pollingRef.current) clearTimeout(pollingRef.current);
+          setTimeout(onComplete, 1500);
+        } else if (status.status === 'failed') {
+          setLogs(prev => [...prev, { msg: `❌ Error: ${status.error || 'Unknown error'}`, type: 'error' }]);
+          if (pollingRef.current) clearTimeout(pollingRef.current);
+        } else if (status.status === 'awaiting_review') {
+          // If HITL, we might consider it 'done' for this step to move to review
+          setDone(true);
+          if (pollingRef.current) clearTimeout(pollingRef.current);
+          setTimeout(onComplete, 1000); // onComplete triggers transition to next step (Review)
+        } else {
+          pollingRef.current = setTimeout(pollStatus, 2000);
+        }
+      } catch (err) {
+        console.error("Polling error:", err);
+        setLogs(prev => [...prev, { msg: "⚠️ Connection issue... retrying", type: 'warning' }]);
+        pollingRef.current = setTimeout(pollStatus, 5000);
       }
-
-      const log = mockLogs[idx];
-      setLogs((prev) => [...prev, { msg: log.msg, type: log.type }]);
-      setProgress(((idx + 1) / mockLogs.length) * 100);
-      idx++;
-      timeout = setTimeout(addLog, log.delay);
     };
 
-    timeout = setTimeout(addLog, 800);
-    return () => clearTimeout(timeout);
-  }, [onComplete]);
+    pollStatus();
+
+    return () => {
+      if (pollingRef.current) clearTimeout(pollingRef.current);
+    };
+  }, [projectId, onComplete]);
 
   useEffect(() => {
     if (containerRef.current) {
@@ -84,7 +162,7 @@ const ProcessingStep = ({ onComplete, projectId }: Props) => {
       </div>
 
       {/* Progress bar */}
-      <div className="mb-6">
+      <div className="mb-4">
         <div className="flex justify-between text-xs text-muted-foreground mb-2">
           <span>Progress</span>
           <span>{Math.round(progress)}%</span>
@@ -98,6 +176,25 @@ const ProcessingStep = ({ onComplete, projectId }: Props) => {
           />
         </div>
       </div>
+
+      {/* Fun rotating message */}
+      {!done && (
+        <div className="mb-4 rounded-xl glass border border-primary/20 px-4 py-3 flex items-center gap-3 overflow-hidden">
+          <Coffee className="w-4 h-4 text-primary flex-shrink-0" />
+          <AnimatePresence mode="wait">
+            <motion.p
+              key={funMsgIndex}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.3 }}
+              className="text-sm text-muted-foreground italic"
+            >
+              {funMessages[funMsgIndex]}
+            </motion.p>
+          </AnimatePresence>
+        </div>
+      )}
 
       {/* Terminal */}
       <div className="rounded-2xl glass border border-border/30 overflow-hidden">
@@ -115,6 +212,9 @@ const ProcessingStep = ({ onComplete, projectId }: Props) => {
           className="p-4 h-[350px] overflow-y-auto font-mono text-sm space-y-1 scroll-smooth"
           style={{ scrollbarWidth: 'thin' }}
         >
+          {logs.length === 0 && (
+            <div className="text-muted-foreground animate-pulse">Initializing neural pipeline...</div>
+          )}
           {logs.map((log, i) => (
             <motion.div
               key={i}
@@ -151,7 +251,7 @@ const ProcessingStep = ({ onComplete, projectId }: Props) => {
             className="text-green-400 flex items-center gap-2"
           >
             <span className="w-2 h-2 rounded-full bg-green-400" />
-            Pipeline complete — moving to review...
+            Pipeline complete — moving to next step...
           </motion.span>
         ) : (
           <span className="text-muted-foreground flex items-center gap-2">
@@ -165,3 +265,4 @@ const ProcessingStep = ({ onComplete, projectId }: Props) => {
 };
 
 export default ProcessingStep;
+

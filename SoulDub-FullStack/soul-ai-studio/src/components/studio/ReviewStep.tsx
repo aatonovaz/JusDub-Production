@@ -22,7 +22,7 @@ interface TranslationData {
 }
 
 interface Props {
-  onApprove: (segments: Segment[]) => void;
+  onApprove: (segments: Segment[]) => Promise<void>;
   onBack: () => void;
   language: string;
   dialect: string;
@@ -50,16 +50,26 @@ const ReviewStep = ({ onApprove, onBack, language, dialect, initialSegments, job
   }, [jobId, initialSegments]);
 
   const loadTranslation = async () => {
-    try {
-      setLoading(true);
-      const data = await api.getTranslation(jobId);
-      setSegments(data.segments);
-      setOriginalSegments(data.segments);
-      setError(null);
-    } catch (err: any) {
-      setError(err.message || "Failed to load translation");
-    } finally {
-      setLoading(false);
+    setLoading(true);
+    let retries = 3;
+    while (retries > 0) {
+      try {
+        const data = await api.getTranslation(jobId);
+        setSegments(data.segments);
+        setOriginalSegments(data.segments);
+        setError(null);
+        setLoading(false);
+        return;
+      } catch (err: any) {
+        retries--;
+        if (retries > 0) {
+          // Wait before retrying (translation may not be ready yet)
+          await new Promise(r => setTimeout(r, 2000));
+        } else {
+          setError(err.message || "Failed to load translation");
+          setLoading(false);
+        }
+      }
     }
   };
 
@@ -83,9 +93,8 @@ const ReviewStep = ({ onApprove, onBack, language, dialect, initialSegments, job
   const handleApprove = async () => {
     try {
       setSaving(true);
-      // Save changes to backend first
-      await api.updateTranslation(jobId, segments);
-      onApprove(segments);
+      // Pass segments to Studio.tsx which handles backend communication
+      await onApprove(segments);
     } catch (err: any) {
       setError(err.message || "Failed to save changes");
     } finally {

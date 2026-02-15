@@ -6,10 +6,24 @@ from typing import List
 class Settings(BaseSettings):
     """Application settings."""
     
-    # API Keys
+    # Common
+    project_name: str = "SoulDub"
+    environment: str = "development"
+    log_level: str = "info"
+    
+    # AI Services
     gemini_api_key: str = ""
+    vertex_project_id: str = ""
+    vertex_location: str = "us-central1"
+    
     modal_token_id: str = ""
     modal_token_secret: str = ""
+    
+    # Supabase
+    supabase_url: str = ""
+    supabase_anon_key: str = ""
+    supabase_service_role_key: str = ""
+    supabase_db_password: str = ""
     
     # Server
     host: str = "0.0.0.0"

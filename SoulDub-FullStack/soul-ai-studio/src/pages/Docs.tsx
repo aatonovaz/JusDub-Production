@@ -36,7 +36,7 @@ const sidebarSections = [
 const codeExamples: Record<string, { title: string; code: string; description: string }> = {
   introduction: {
     title: "Introduction",
-    description: "JusDub API allows you to programmatically dub videos into 11+ Indian languages with neural voice synthesis and lip-sync.",
+    description: "JusDub API allows you to programmatically dub videos from any input language into 11 Indian languages with neural voice synthesis and lip-sync.",
     code: `// JusDub API Base URL
 const API_BASE = "https://api.jusdub.com/v1";
 

@@ -7,7 +7,7 @@ const words = ["Break", "Language", "Barriers", "With", "Soul."];
 
 const stats = [
   { value: "11", label: "Output Languages" },
-  { value: "11", label: "Input Languages" },
+  { value: "Any", label: "Input Language" },
   { value: "99.99%", label: "Accuracy" },
   { value: "10x", label: "Faster" },
 ];

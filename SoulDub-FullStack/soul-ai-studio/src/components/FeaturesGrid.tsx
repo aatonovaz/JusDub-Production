@@ -1,6 +1,6 @@
 import { motion, useInView } from "framer-motion";
 import { useRef } from "react";
-import { Mic, Brain, Users, Zap, Globe, Shield } from "lucide-react";
+import { Mic, Brain, Users, Zap, Globe, Smile } from "lucide-react";
 
 const features = [
   {
@@ -33,15 +33,15 @@ const features = [
   },
   {
     icon: Globe,
-    title: "11 Inputs → 11 Outputs",
-    description: "Input in 11 languages, output dubbed in 11 Indian languages: Assamese, Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu.",
+    title: "Any Input → 11 Outputs",
+    description: "Input in any language, output dubbed in 11 Indian languages: Assamese, Bengali, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu.",
     color: "from-emerald-500 to-teal-600",
     glow: "group-hover:shadow-emerald-500/20",
   },
   {
-    icon: Shield,
-    title: "Enterprise Security",
-    description: "SOC 2 compliant with end-to-end encryption. Your content never leaves secure infrastructure.",
+    icon: Smile,
+    title: "Accurate Lip Syncing",
+    description: "Precise single-speaker lip-sync powered by AI. Automated multi-speaker lip-sync coming soon.",
     color: "from-indigo-500 to-blue-700",
     glow: "group-hover:shadow-indigo-500/20",
   },

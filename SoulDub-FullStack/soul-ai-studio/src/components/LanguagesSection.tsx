@@ -10,7 +10,7 @@ const regionColors: Record<string, { bg: string; text: string; accent: string }>
 };
 
 const languages = [
-  // 11 Indian Output Languages with dialects
+  // 11 Indian Output Languages with dialects (any input language supported)
   { name: "Assamese", flag: "🇮🇳", region: "East", dialects: ["Standard", "Kamrupi"] },
   { name: "Bengali", flag: "🇮🇳", region: "East", dialects: ["Kolkata", "Bangladesh", "Sylheti"] },
   { name: "Gujarati", flag: "🇮🇳", region: "West", dialects: ["Surat", "Ahmedabad", "Kathiawadi"] },

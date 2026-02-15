@@ -33,7 +33,7 @@ const plans = [
     features: [
       "60 minutes / month",
       "No watermark",
-      "All 11 languages + dialects",
+      "Any input language + all dialects",
       "Neural lip-sync enabled",
       "HitL review mode",
       "High-fidelity voice model",

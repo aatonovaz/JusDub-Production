@@ -23,6 +23,7 @@ from fastapi import UploadFile
 from app.config import settings
 from app.models import JobStatus
 from app.system_prompt import GEMINI_SYSTEM_PROMPT
+from app.services.supabase_client import supabase
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,30 @@ class DubbingProcessor:
         except Exception as e:
             logger.error(f"Failed to save job {job_id}: {e}")
     
+    def _update_db_project(self, job_id: str, updates: Dict):
+        """Sync job status to Supabase DB."""
+        if not supabase: return
+        
+        db_updates = {}
+        if "status" in updates:
+            db_updates["status"] = updates["status"]
+        if "video_url" in updates:
+            db_updates["target_file_url"] = updates["video_url"]
+        if "audio_url" in updates:
+            # We store audio URL in results JSON since there's no dedicated column, 
+            # or we could add a column. For now, let's put it in results.
+            if "results" not in db_updates:
+                db_updates["results"] = {}
+            db_updates["results"]["dubbed_audio_url"] = updates["audio_url"]
+            
+        if db_updates:
+            try:
+                # Update updated_at timestamp
+                db_updates["updated_at"] = datetime.now().isoformat()
+                supabase.table("projects").update(db_updates).eq("id", job_id).execute()
+            except Exception as e:
+                logger.warning(f"Failed to update Supabase project: {e}")
+
     def _update_job(self, job_id: str, **kwargs):
         """Update job fields and save to disk."""
         job = self.jobs.get(job_id)
@@ -96,7 +121,47 @@ class DubbingProcessor:
             for key, value in kwargs.items():
                 setattr(job, key, value)
             self._save_job(job_id)
+            
+            # Sync to Supabase
+            self._update_db_project(job_id, kwargs)
     
+    def _upload_to_storage(self, file_path: str, bucket_name: str = "dubbed-videos") -> Optional[str]:
+        """Upload file to Supabase Storage and return public URL."""
+        if not supabase or not os.path.exists(file_path): 
+            return None
+        
+        try:
+            file_name = f"{os.path.basename(file_path)}"
+            mime_type = "video/mp4" if file_path.endswith(".mp4") else "audio/wav"
+            
+            with open(file_path, "rb") as f:
+                try:
+                    supabase.storage.from_(bucket_name).upload(
+                        file_name,
+                        f,
+                        {"content-type": mime_type, "upsert": "true"}
+                    )
+                except Exception as e:
+                    logger.warning(f"Upload failed (attempting to create bucket): {e}")
+                    # Try to create bucket if it doesn't exist (basic attempt)
+                    try:
+                        supabase.storage.create_bucket(bucket_name, {"public": True})
+                        f.seek(0)
+                        supabase.storage.from_(bucket_name).upload(
+                            file_name,
+                            f,
+                            {"content-type": mime_type, "upsert": "true"}
+                        )
+                    except Exception as bucket_err:
+                        logger.error(f"Failed to create bucket/upload: {bucket_err}")
+                        return None
+
+            # Get public URL
+            return supabase.storage.from_(bucket_name).get_public_url(file_name)
+        except Exception as e:
+            logger.error(f"Failed to upload to Supabase: {e}")
+            return None
+
     def _load_jobs(self):
         """Load all jobs from disk."""
         try:
@@ -154,7 +219,8 @@ class DubbingProcessor:
         dialect: str,
         preserve_bgm: bool,
         hitl_mode: bool,
-        enable_lip_sync: bool = False
+        enable_lip_sync: bool = False,
+        user_id: str = None
     ) -> str:
         """Create a new dubbing job."""
         job_id = str(uuid.uuid4())
@@ -164,6 +230,25 @@ class DubbingProcessor:
         with open(video_path, "wb") as f:
             content = await video.read()
             f.write(content)
+            
+        # If user_id provided (API Key), create DB record immediately
+        if user_id:
+             try:
+                 from app.routers.auth import supabase
+                 project_data = {
+                     "id": job_id,
+                     "user_id": user_id,
+                     "name": video.filename,
+                     "status": "pending",
+                     "target_language": target_language,
+                     "dialect": dialect,
+                     "created_at": datetime.now(timezone.utc).isoformat(),
+                     "original_file_name": video.filename
+                 }
+                 supabase.table("projects").insert(project_data).execute()
+                 logger.info(f"Created project record for API user {user_id}")
+             except Exception as e:
+                 logger.error(f"Failed to create project record: {e}")
         
         # Create job status
         self.jobs[job_id] = JobStatus(
@@ -180,7 +265,8 @@ class DubbingProcessor:
                 "dialect": dialect,
                 "preserve_bgm": preserve_bgm,
                 "hitl_mode": hitl_mode,
-                "enable_lip_sync": enable_lip_sync
+                "enable_lip_sync": enable_lip_sync,
+                "user_id": user_id
             }
         )
         
@@ -336,15 +422,20 @@ class DubbingProcessor:
             os.rename(final_video_path, output_video)
             os.rename(final_audio_path, output_audio)
             
-            # Update job with results
-            job.status = "completed"
-            job.progress = 1.0
-            job.message = "Simulated dubbing completed!"
-            job.video_url = f"/outputs/{output_video.name}"
-            job.audio_url = f"/outputs/{output_audio.name}"
-            job.completed_at = datetime.now()
+            # Upload to Supabase
+            storage_video_url = self._upload_to_storage(str(output_video))
+            storage_audio_url = self._upload_to_storage(str(output_audio))
             
-            self._save_job(job_id)
+            # Update job with results
+            self._update_job(
+                job_id,
+                status="completed",
+                progress=1.0,
+                message="Simulated dubbing completed!",
+                video_url=storage_video_url or f"/outputs/{output_video.name}",
+                audio_url=storage_audio_url or f"/outputs/{output_audio.name}",
+                completed_at=datetime.now()
+            )
             self._cleanup_temp_files([video_path, audio_path])
             
             logger.info(f"Simulated job {job_id} completed successfully")
@@ -523,15 +614,23 @@ class DubbingProcessor:
             os.rename(final_video_path, output_video)
             os.rename(final_audio_path, output_audio)
             
-            # Update job
-            job.status = "completed"
-            job.progress = 1.0
-            job.message = "Processing completed successfully"
-            job.video_url = f"/outputs/{output_video.name}"
-            job.audio_url = f"/outputs/{output_audio.name}"
-            job.completed_at = datetime.now()
+            # Upload to Supabase
+            storage_video_url = self._upload_to_storage(str(output_video))
+            storage_audio_url = self._upload_to_storage(str(output_audio))
+            
+            # Update segments count
             job.metadata["segments_count"] = len(json_result.get("segments", []))
-            self._save_job(job_id)
+            
+            # Update job
+            self._update_job(
+                job_id,
+                status="completed",
+                progress=1.0,
+                message="Processing completed successfully",
+                video_url=storage_video_url or f"/outputs/{output_video.name}",
+                audio_url=storage_audio_url or f"/outputs/{output_audio.name}",
+                completed_at=datetime.now()
+            )
             
             # Cleanup
             self._cleanup_temp_files([video_path, audio_path])
@@ -790,6 +889,12 @@ class DubbingProcessor:
         
         if not segments:
             raise ValueError("No segments found in translation output")
+        
+        # Initialize TTS if needed
+        if not self.tts_instance:
+            logger.info("Initializing IndicF5TTS Modal connection...")
+            self.tts_class = modal.Cls.from_name("indicf5-official", "IndicF5TTS")
+            self.tts_instance = self.tts_class()
         
         total_segments = len(segments)
         logger.info(f"Processing {total_segments} segments with {settings.tts_max_workers} parallel workers")
@@ -1118,14 +1223,26 @@ class DubbingProcessor:
                 
                 current_pos_ms = end_ms
             
-            # 3. Add remaining ORIGINAL audio after last segment
+            # 3. Add remaining audio after last segment — use BGM (no voice) to prevent leak
             if current_pos_ms < len(original):
-                remainder = original[current_pos_ms:]
+                remaining_duration = len(original) - current_pos_ms
+                if bgm_path and os.path.exists(bgm_path):
+                    remainder = bgm[current_pos_ms:] if current_pos_ms < len(bgm) else AudioSegment.silent(
+                        duration=remaining_duration, frame_rate=original.frame_rate
+                    )
+                    if len(remainder) < remaining_duration:
+                        remainder = remainder + AudioSegment.silent(
+                            duration=remaining_duration - len(remainder),
+                            frame_rate=original.frame_rate
+                        )
+                else:
+                    remainder = AudioSegment.silent(duration=remaining_duration, frame_rate=original.frame_rate)
+                
                 if len(final) > 0:
                     final = final.append(remainder, crossfade=crossfade_ms)
                 else:
                     final += remainder
-                logger.debug(f"Added trailing original audio from {current_pos_ms}ms")
+                logger.debug(f"Added trailing BGM/silence from {current_pos_ms}ms (no original voice)")
             
             # Normalize with safety check
             if len(final) > 0 and final.max > 0:
@@ -1446,10 +1563,24 @@ class DubbingProcessor:
                 except:
                     pass
             
-            # 3. Add remaining ORIGINAL audio after last segment
+            # 3. Add remaining audio after last segment — use BGM (no voice) to prevent original voice leak
             if current_orig_pos_ms < len(original):
-                final += original[current_orig_pos_ms:]
-                logger.debug(f"Added trailing original audio from {current_orig_pos_ms}ms")
+                remaining_duration_ms = len(original) - current_orig_pos_ms
+                if bgm_path and os.path.exists(bgm_path):
+                    # Use BGM-only audio for the tail (no original voice)
+                    bgm_tail = bgm[current_orig_pos_ms:] if current_orig_pos_ms < len(bgm) else AudioSegment.silent(
+                        duration=remaining_duration_ms, frame_rate=original.frame_rate
+                    )
+                    if len(bgm_tail) < remaining_duration_ms:
+                        bgm_tail = bgm_tail + AudioSegment.silent(
+                            duration=remaining_duration_ms - len(bgm_tail),
+                            frame_rate=original.frame_rate
+                        )
+                    final += bgm_tail
+                else:
+                    # No BGM separation — use silence instead of original voice
+                    final += AudioSegment.silent(duration=remaining_duration_ms, frame_rate=original.frame_rate)
+                logger.debug(f"Added trailing BGM/silence from {current_orig_pos_ms}ms (no original voice)")
             
             # Normalize
             if len(final) > 0 and final.max > 0:
@@ -1711,6 +1842,11 @@ class DubbingProcessor:
         start_time = segment.get("start_time")
         end_time = segment.get("end_time")
         
+        if not self.tts_instance:
+            logger.info("Initializing TTS Modal connection for preview...")
+            self.tts_class = modal.Cls.from_name("indicf5-official", "IndicF5TTS")
+            self.tts_instance = self.tts_class()
+
         # Extract reference audio for this segment
         ref_audio_bytes = self._extract_segment_bytes(vocals_path, start_time, end_time)
         
@@ -1750,7 +1886,5 @@ class DubbingProcessor:
             
         except Exception as e:
             logger.warning(f"Failed to cache preview for chunk {chunk_id}: {e}")
-        
-        return tts_bytes
         
         return tts_bytes
