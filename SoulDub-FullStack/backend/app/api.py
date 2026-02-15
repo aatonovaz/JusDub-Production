@@ -12,7 +12,8 @@ from app.models import (
     ConnectionTestResponse,
     TranslationReview,
     TranslationUpdate,
-    TranslationSegment
+    TranslationSegment,
+    TTSPreviewRequest
 )
 
 logger = logging.getLogger(__name__)
@@ -162,6 +163,35 @@ async def update_translation(
         raise
     except Exception as e:
         logger.error(f"Update translation failed: {e}")
+        raise HTTPException(500, str(e))
+
+
+@router.post("/job/{job_id}/preview-tts")
+async def preview_tts_endpoint(
+    job_id: str,
+    request: TTSPreviewRequest
+):
+    """Generate TTS preview for a specific segment."""
+    try:
+        from fastapi.responses import StreamingResponse
+        import io
+        
+        audio_bytes = await processor.preview_tts(
+            job_id=job_id,
+            chunk_id=request.chunk_id,
+            text=request.text,
+            speaker_id=request.speaker_id,
+            force_regenerate=request.force_regenerate
+        )
+        
+        return StreamingResponse(
+            io.BytesIO(audio_bytes),
+            media_type="audio/wav"
+        )
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+    except Exception as e:
+        logger.error(f"TTS preview failed: {e}")
         raise HTTPException(500, str(e))
 
 

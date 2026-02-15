@@ -63,3 +63,12 @@ class ConnectionTestResponse(BaseModel):
     message: str
     gemini_connected: bool
     modal_connected: bool
+
+
+class TTSPreviewRequest(BaseModel):
+    """Request model for TTS preview."""
+    chunk_id: int
+    text: str
+    speaker_id: str = "spk_0"
+    force_regenerate: bool = False
+

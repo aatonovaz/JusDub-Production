@@ -16,7 +16,7 @@ echo Backend setup complete!
 echo.
 
 echo [2/4] Setting up Frontend...
-cd ..\frontend
+cd ..\soul-ai-studio
 call npm install
 echo Frontend setup complete!
 echo.
@@ -34,7 +34,7 @@ echo ========================================
 echo 1. Edit backend\.env and add your GEMINI_API_KEY
 echo 2. Set Modal token (command shown above)
 echo 3. Start backend: cd backend ^&^& venv\Scripts\activate ^&^& python -m app.main
-echo 4. Start frontend: cd frontend ^&^& npm run dev
+echo 4. Start frontend: cd soul-ai-studio ^&^& npm run dev
 echo 5. Open http://localhost:3000
 echo ========================================
 pause

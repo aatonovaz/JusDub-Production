@@ -2,6 +2,7 @@
 import os
 import json
 import time
+import tempfile
 import uuid
 import subprocess
 import io
@@ -420,7 +421,7 @@ class DubbingProcessor:
             
             # Align timestamps using Modal timestamp aligner with SOURCE language
             self._update_job(job_id, message="Aligning timestamps...", progress=0.48)
-            json_result = self._align_timestamps(audio_path, json_result, source_language)
+            json_result = await self._align_timestamps(audio_path, json_result, source_language)
             self._update_job(job_id, progress=0.5)
             
             # Store intermediate data for HITL mode
@@ -503,9 +504,17 @@ class DubbingProcessor:
             if enable_lip_sync:
                 self._update_job(job_id, message="Applying AI lip-sync...", progress=0.95)
                 try:
-                    final_video_path = self._apply_lip_sync(final_video_path, final_audio_path)
+                    final_video_path = await self._apply_lip_sync(final_video_path, final_audio_path)
                 except Exception as e:
-                    logger.warning(f"Lip-sync failed, continuing without: {e}")
+                    error_msg = str(e)
+                    if "Multi-speaker" in error_msg:
+                        logger.warning(f"Lip-sync skipped due to multi-speaker detection: {e}")
+                        job.metadata["lip_sync_skipped"] = "multi_speaker"
+                        job.metadata["lip_sync_error"] = error_msg
+                    else:
+                        logger.warning(f"Lip-sync failed, continuing without: {e}")
+                        job.metadata["lip_sync_skipped"] = "error"
+                        job.metadata["lip_sync_error"] = error_msg
             
             # Move to outputs
             output_video = Path(settings.output_dir) / f"{job_id}_final.mp4"
@@ -669,7 +678,7 @@ class DubbingProcessor:
         
         return segments
     
-    def _align_timestamps(self, audio_path: str, json_result: Dict, source_language: str = "english") -> Dict:
+    async def _align_timestamps(self, audio_path: str, json_result: Dict, source_language: str = "english") -> Dict:
         """Call Modal timestamp aligner (AudioToSRT) to correct segment timestamps.
         
         Args:
@@ -714,7 +723,7 @@ class DubbingProcessor:
             # The method signature is: generate_srt(audio_bytes, transcript, language)
             # Pass source_language since alignment is done on original_text (source language)
             logger.info(f"Calling Modal AudioToSRT with language: {source_language}")
-            srt_output = self.timestamp_aligner.generate_srt.remote(
+            srt_output = await self.timestamp_aligner.generate_srt.remote.aio(
                 audio_bytes=audio_bytes,
                 transcript=transcript_list,
                 language=source_language
@@ -824,10 +833,35 @@ class DubbingProcessor:
                 # Extract reference audio segment
                 ref_audio_bytes = self._extract_segment_bytes(vocals_path, start_time, end_time)
                 
-                # Call Modal TTS at natural 1x speed (no double inference)
-                tts_bytes = self.tts_instance.synthesize_speech_simple.remote(
-                    translated_text, ref_audio_bytes, original_text
-                )
+                # Check for cached preview
+                translation_data = self.translations.get(job.job_id)
+                previews = translation_data.get("previews", {}) if translation_data else {}
+                cached_preview = previews.get(chunk_id)
+                
+                tts_bytes = None
+                
+                # Use cached preview if text matches exactly
+                if cached_preview and cached_preview.get("text") == translated_text:
+                    try:
+                        preview_path = cached_preview.get("path")
+                        if os.path.exists(preview_path):
+                            logger.info(f"Using cached TTS preview for chunk {chunk_id}")
+                            with open(preview_path, "rb") as f:
+                                tts_bytes = f.read()
+                    except Exception as e:
+                        logger.warning(f"Failed to read cached preview: {e}")
+                
+                if not tts_bytes:
+                    # Call Modal TTS at natural 1x speed (no double inference)
+                    # Using synthesize_speech with dubbing-optimal parameters
+                    tts_bytes = self.tts_instance.synthesize_speech.remote(
+                        text=translated_text,
+                        ref_audio_bytes=ref_audio_bytes,
+                        ref_text=original_text,
+                        cfg_strength=5.0,  # Strong emotion adherence
+                        nfe_step=128,      # High quality
+                        sway_sampling_coef=-1.0
+                    )
                 
                 # Save TTS result
                 tts_path = f"temp_tts_{chunk_id}.wav"
@@ -997,8 +1031,8 @@ class DubbingProcessor:
             # If no BGM path, use silence as BGM (TTS only for speech parts)
             if bgm_path and os.path.exists(bgm_path):
                 bgm = AudioSegment.from_wav(bgm_path)
-                # Reduce BGM volume slightly
-                bgm = bgm - 6  # Reduce by 6dB
+                # DO NOT reduce BGM volume. Keep it consistent with original audio gaps.
+                # bgm = bgm - 6 
             else:
                 bgm = AudioSegment.silent(duration=len(original), frame_rate=original.frame_rate)
             
@@ -1012,13 +1046,13 @@ class DubbingProcessor:
             
             if not sorted_segs:
                 logger.warning("No TTS segments to assemble")
-                # Just return original
                 final_path = f"final_dubbed_audio_{int(time.time())}.wav"
                 original.export(final_path, format="wav", parameters=["-ar", "44100"])
                 return final_path
             
             final = AudioSegment.empty()
             current_pos_ms = 0
+            crossfade_ms = 50  # 50ms smooth transition
             
             for seg in sorted_segs:
                 start_ms = int(seg["start_time"] * 1000)
@@ -1032,10 +1066,19 @@ class DubbingProcessor:
                 tts_audio = AudioSegment.from_wav(tts_path)
                 
                 # 1. Add ORIGINAL audio for gap before this segment
+                # We prioritize keeping the original "air" and ambiance in gaps
                 if start_ms > current_pos_ms:
-                    gap = original[current_pos_ms:start_ms]
-                    final += gap
-                    logger.debug(f"Added original audio gap: {current_pos_ms}ms - {start_ms}ms")
+                    gap_duration = start_ms - current_pos_ms
+                    if gap_duration > 0:
+                        gap = original[current_pos_ms:start_ms]
+                        
+                        # Apply crossfade if final is not empty
+                        if len(final) > 0:
+                            final = final.append(gap, crossfade=crossfade_ms)
+                        else:
+                            final += gap
+                        
+                        logger.debug(f"Added original audio gap: {current_pos_ms}ms - {start_ms}ms")
                 
                 # 2. Add TTS + BGM for this segment
                 segment_duration_ms = end_ms - start_ms
@@ -1047,14 +1090,16 @@ class DubbingProcessor:
                 if tts_audio.channels != bgm_slice.channels:
                     tts_audio = tts_audio.set_channels(bgm_slice.channels)
                 
-                # Adjust TTS volume
-                tts_audio = tts_audio - 2  # Reduce by 2dB
+                # Adjust TTS volume logic
+                # We want TTS to be clear but blend well. 
+                # -2dB is usually safe, but let's make it 0dB relative to BGM for now if users find it quiet, 
+                # or keep -2dB if it's too loud. Let's stick to -1dB as a balance.
+                tts_audio = tts_audio - 1 
                 
                 # Trim or pad TTS to match segment duration
                 if len(tts_audio) > len(bgm_slice):
                     tts_audio = tts_audio[:len(bgm_slice)]
                 elif len(tts_audio) < len(bgm_slice):
-                    # Pad with silence
                     tts_audio = tts_audio + AudioSegment.silent(
                         duration=len(bgm_slice) - len(tts_audio),
                         frame_rate=tts_audio.frame_rate
@@ -1062,23 +1107,27 @@ class DubbingProcessor:
                 
                 # Mix TTS with BGM slice
                 mixed = bgm_slice.overlay(tts_audio)
-                final += mixed
+                
+                # Append with crossfade
+                if len(final) > 0:
+                    final = final.append(mixed, crossfade=crossfade_ms)
+                else:
+                    final += mixed
+                    
                 logger.debug(f"Added TTS+BGM segment: {start_ms}ms - {end_ms}ms")
                 
                 current_pos_ms = end_ms
-                
-                # Clean up TTS file
-                try:
-                    os.remove(tts_path)
-                except:
-                    pass
             
             # 3. Add remaining ORIGINAL audio after last segment
             if current_pos_ms < len(original):
-                final += original[current_pos_ms:]
-                logger.debug(f"Added trailing original audio: {current_pos_ms}ms - {len(original)}ms")
+                remainder = original[current_pos_ms:]
+                if len(final) > 0:
+                    final = final.append(remainder, crossfade=crossfade_ms)
+                else:
+                    final += remainder
+                logger.debug(f"Added trailing original audio from {current_pos_ms}ms")
             
-            # Normalize final audio
+            # Normalize with safety check
             if len(final) > 0 and final.max > 0:
                 max_possible = final.max_possible_amplitude
                 headroom_db = 20 * np.log10(max_possible / final.max)
@@ -1136,11 +1185,14 @@ class DubbingProcessor:
                     "output_duration": src_start - current_time
                 })
             
+            # Robustness: Ensure tts_duration is not zero or extremely small
+            tts_duration = max(0.1, tts_duration)
+            
             # Speech segment (adjust speed)
-            if src_duration > 0 and tts_duration > 0:
+            if src_duration > 0:
                 speed_factor = src_duration / tts_duration
-                # Clamp speed factor to reasonable range (0.5x - 2.0x)
-                speed_factor = max(0.5, min(2.0, speed_factor))
+                # Allow exact speed factor calculation for perfect sync
+                # speed_factor = max(0.5, min(2.0, speed_factor))  <-- REMOVED CLAMPING
                 output_duration = src_duration / speed_factor
             else:
                 speed_factor = 1.0
@@ -1172,9 +1224,15 @@ class DubbingProcessor:
         # Log speed adjustments
         for c in chunks:
             if c["type"] == "speech":
+                action = "Maintaining"
+                if c["speed_factor"] > 1.05:
+                    action = "Speeding UP (Video < TTS)"
+                elif c["speed_factor"] < 0.95:
+                    action = "Slowing DOWN (Video > TTS)"
+                    
                 logger.info(
                     f"Speech [{c['src_start']:.2f}-{c['src_end']:.2f}] "
-                    f"speed={c['speed_factor']:.2f}x → output={c['output_duration']:.2f}s"
+                    f"Speed={c['speed_factor']:.2f}x ({action}) → Output={c['output_duration']:.2f}s"
                 )
         
         # Extract and speed-adjust each chunk using ffmpeg
@@ -1431,7 +1489,7 @@ class DubbingProcessor:
         logger.info(f"Video merged successfully: {output_path}")
         return output_path
     
-    def _apply_lip_sync(self, video_path: str, audio_path: str) -> str:
+    async def _apply_lip_sync(self, video_path: str, audio_path: str) -> str:
         """Apply AI lip-sync to the final dubbed video using Modal LatentSync."""
         logger.info(f"Starting lip-sync on video: {video_path}")
         
@@ -1450,7 +1508,7 @@ class DubbingProcessor:
         logger.info(f"Calling LatentSync auto_lipsync (video={len(video_bytes)} bytes, audio={len(audio_bytes)} bytes)")
         
         # Call Modal LatentSync - auto_lipsync handles single/multi-speaker detection
-        output_bytes = self.lipsync_instance.auto_lipsync.remote(
+        output_bytes = await self.lipsync_instance.auto_lipsync.remote.aio(
             video_bytes=video_bytes,
             audio_bytes=audio_bytes
         )
@@ -1562,9 +1620,17 @@ class DubbingProcessor:
             if enable_lip_sync:
                 self._update_job(job_id, message="Applying AI lip-sync...", progress=0.95)
                 try:
-                    final_video_path = self._apply_lip_sync(final_video_path, final_audio_path)
+                    final_video_path = await self._apply_lip_sync(final_video_path, final_audio_path)
                 except Exception as e:
-                    logger.warning(f"Lip-sync failed, continuing without: {e}")
+                    error_msg = str(e)
+                    if "Multi-speaker" in error_msg:
+                        logger.warning(f"Lip-sync skipped due to multi-speaker detection: {e}")
+                        job.metadata["lip_sync_skipped"] = "multi_speaker"
+                        job.metadata["lip_sync_error"] = error_msg
+                    else:
+                        logger.warning(f"Lip-sync failed, continuing without: {e}")
+                        job.metadata["lip_sync_skipped"] = "error"
+                        job.metadata["lip_sync_error"] = error_msg
             
             # Move to outputs
             output_video = Path(settings.output_dir) / f"{job_id}_final.mp4"
@@ -1602,3 +1668,89 @@ class DubbingProcessor:
                 error=f"{type(e).__name__}: {str(e)}",
                 completed_at=datetime.now()
             )
+    async def preview_tts(self, job_id: str, chunk_id: int, text: str, speaker_id: str = "spk_0", force_regenerate: bool = False) -> bytes:
+        """Generate TTS preview for a single chunk (HITL mode)."""
+        job = self.jobs.get(job_id)
+        if not job:
+            raise ValueError(f"Job {job_id} not found")
+        
+        # Get job metadata
+        metadata = job.metadata
+        if not metadata:
+            raise ValueError("Job metadata not found")
+
+        vocals_path = metadata.get("vocals_path")
+        if not vocals_path or not os.path.exists(vocals_path):
+            raise ValueError("Source audio (vocals) not found")
+            
+        # Get segment details from stored translation
+        translation_data = self.translations.get(job_id)
+        if not translation_data:
+            raise ValueError("Translation data not found")
+            
+        # Find the segment
+        segment = next((s for s in translation_data["segments"] if s.get("chunk_id") == chunk_id), None)
+        if not segment:
+            raise ValueError(f"Segment {chunk_id} not found")
+            
+        # Check cache explicitly
+        if not force_regenerate:
+            previews = translation_data.get("previews", {})
+            cached = previews.get(chunk_id)
+            if cached and cached.get("text") == text:
+                preview_path = cached.get("path")
+                if os.path.exists(preview_path):
+                    logger.info(f"Using cached preview for job {job_id} chunk {chunk_id}")
+                    try:
+                        with open(preview_path, "rb") as f:
+                            return f.read()
+                    except Exception as e:
+                        logger.warning(f"Failed to read cached preview: {e}")
+            
+        original_text = segment.get("original_text", "")
+        start_time = segment.get("start_time")
+        end_time = segment.get("end_time")
+        
+        # Extract reference audio for this segment
+        ref_audio_bytes = self._extract_segment_bytes(vocals_path, start_time, end_time)
+        
+        logger.info(f"Generating preview TTS for job {job_id}, chunk {chunk_id} (force={force_regenerate})")
+        
+        # Call TTS - ASYNC FIX
+        # Using the same high-quality settings as the main pipeline
+        tts_bytes = await self.tts_instance.synthesize_speech.remote.aio(
+            text=text,
+            ref_audio_bytes=ref_audio_bytes,
+            ref_text=original_text,
+            cfg_strength=5.0,
+            nfe_step=128,
+            sway_sampling_coef=-1.0
+        )
+        
+        # Cache the preview for later use in the pipeline
+        try:
+            # ensure previews dict exists
+            if "previews" not in translation_data:
+                translation_data["previews"] = {}
+            
+            # Save to temporary file
+            preview_filename = f"{job_id}_preview_{chunk_id}_{int(time.time())}.wav"
+            preview_path = os.path.join(tempfile.gettempdir(), preview_filename)
+            
+            with open(preview_path, "wb") as f:
+                f.write(tts_bytes)
+                
+            # Store metadata
+            translation_data["previews"][chunk_id] = {
+                "text": text,
+                "path": preview_path,
+                "timestamp": time.time()
+            }
+            logger.info(f"Cached preview for chunk {chunk_id} at {preview_path}")
+            
+        except Exception as e:
+            logger.warning(f"Failed to cache preview for chunk {chunk_id}: {e}")
+        
+        return tts_bytes
+        
+        return tts_bytes
