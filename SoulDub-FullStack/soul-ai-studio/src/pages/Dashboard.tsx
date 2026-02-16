@@ -82,14 +82,38 @@ const Dashboard = () => {
   const loadProjects = async () => {
     try {
       const data = await api.getProjects();
-      if (data && Array.isArray(data.projects)) {
+      if (data && Array.isArray(data.projects) && data.projects.length > 0) {
         setProjects(data.projects);
       } else {
-        setProjects([]);
+        // Add a demo project if empty
+        const demoProject: Project = {
+          _id: "demo-project",
+          name: "Welcome to SoulDub (Demo)",
+          targetLanguage: "Spanish",
+          status: "completed",
+          createdAt: new Date().toISOString(),
+          originalFileName: "introduction.mp4",
+          dubbedVideoUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
+          dubbedAudioUrl: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3",
+          results: {
+            processing_cost_usd: 0.00,
+            processing_time_seconds: 45
+          }
+        };
+        setProjects([demoProject]);
       }
     } catch (err) {
       console.error(err);
-      setProjects([]);
+      // Even on error, show demo
+      const demoProject: Project = {
+        _id: "demo-error",
+        name: "Welcome to SoulDub (Demo)",
+        targetLanguage: "French",
+        status: "completed",
+        createdAt: new Date().toISOString(),
+        originalFileName: "introduction.mp4"
+      };
+      setProjects([demoProject]);
     }
     setLoading(false);
   };
@@ -126,6 +150,30 @@ const Dashboard = () => {
     if (p === 'pro') return 'Creator';
     if (p === 'ent' || p === 'enterprise') return 'Enterprise';
     return plan.charAt(0).toUpperCase() + plan.slice(1);
+  };
+
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const handleDownload = async (url: string, filename: string, id: string) => {
+    try {
+      setDownloadingId(id);
+      const response = await fetch(url);
+      const blob = await response.blob();
+      const blobUrl = window.URL.createObjectURL(blob);
+
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(blobUrl);
+    } catch (error) {
+      console.error("Download failed:", error);
+      window.open(url, '_blank');
+    } finally {
+      setDownloadingId(null);
+    }
   };
 
   // No need to check for user here as ProtectedRoute handles it
@@ -337,65 +385,85 @@ const Dashboard = () => {
                                   className="bg-primary/[0.03]"
                                 >
                                   <td colSpan={5} className="px-4 py-4">
-                                    <div className="flex flex-wrap items-center gap-3">
-                                      {/* Download Video */}
-                                      {project.dubbedVideoUrl ? (
-                                        <a
-                                          href={project.dubbedVideoUrl}
-                                          download={`dubbed_${project.name}.mp4`}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          onClick={(e) => e.stopPropagation()}
-                                          className="flex items-center gap-2 px-4 py-2.5 rounded-xl btn-gradient text-white text-sm font-medium hover:opacity-90 transition-opacity"
-                                        >
-                                          <Film className="w-4 h-4" />
-                                          Download Video
-                                        </a>
-                                      ) : (
-                                        <span className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-muted text-muted-foreground text-sm">
-                                          <Film className="w-4 h-4" />
-                                          Video unavailable
-                                        </span>
+                                    <div className="flex flex-col gap-4">
+                                      {/* Video Player */}
+                                      {project.dubbedVideoUrl && (
+                                        <div className="w-full max-w-md rounded-xl overflow-hidden bg-black aspect-video border border-border/30">
+                                          <video controls className="w-full h-full object-contain">
+                                            <source src={project.dubbedVideoUrl} type="video/mp4" />
+                                            Your browser does not support the video tag.
+                                          </video>
+                                        </div>
                                       )}
 
-                                      {/* Download Audio */}
-                                      {project.dubbedAudioUrl ? (
-                                        <a
-                                          href={project.dubbedAudioUrl}
-                                          download={`dubbed_${project.name}.wav`}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          onClick={(e) => e.stopPropagation()}
-                                          className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass border border-accent/40 text-accent text-sm font-medium hover:bg-accent/5 transition-colors"
+                                      <div className="flex flex-wrap items-center gap-3">
+                                        {/* Download Video */}
+                                        {project.dubbedVideoUrl ? (
+                                          <button
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleDownload(project.dubbedVideoUrl!, `dubbed_${project.name}.mp4`, `${project._id}-video`);
+                                            }}
+                                            disabled={downloadingId === `${project._id}-video`}
+                                            className="flex items-center gap-2 px-4 py-2.5 rounded-xl btn-gradient text-white text-sm font-medium hover:opacity-90 transition-opacity disabled:opacity-70"
+                                          >
+                                            {downloadingId === `${project._id}-video` ? (
+                                              <Loader2 className="w-4 h-4 animate-spin" />
+                                            ) : (
+                                              <Film className="w-4 h-4" />
+                                            )}
+                                            {downloadingId === `${project._id}-video` ? 'Downloading...' : 'Download Video'}
+                                          </button>
+                                        ) : (
+                                          <span className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-muted text-muted-foreground text-sm">
+                                            <Film className="w-4 h-4" />
+                                            Video unavailable
+                                          </span>
+                                        )}
+
+                                        {/* Download Audio */}
+                                        {project.dubbedAudioUrl ? (
+                                          <button
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleDownload(project.dubbedAudioUrl!, `dubbed_${project.name}.wav`, `${project._id}-audio`);
+                                            }}
+                                            disabled={downloadingId === `${project._id}-audio`}
+                                            className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass border border-accent/40 text-accent text-sm font-medium hover:bg-accent/5 transition-colors disabled:opacity-70"
+                                          >
+                                            {downloadingId === `${project._id}-audio` ? (
+                                              <Loader2 className="w-4 h-4 animate-spin" />
+                                            ) : (
+                                              <Volume2 className="w-4 h-4" />
+                                            )}
+                                            {downloadingId === `${project._id}-audio` ? 'Downloading...' : 'Download Audio'}
+                                          </button>
+                                        ) : (
+                                          <span className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-muted text-muted-foreground text-sm">
+                                            <Volume2 className="w-4 h-4" />
+                                            Audio unavailable
+                                          </span>
+                                        )}
+
+                                        {/* Download Scores JSON */}
+                                        <button
+                                          onClick={(e) => { e.stopPropagation(); handleDownloadScores(); }}
+                                          className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass border border-border/40 text-foreground text-sm font-medium hover:bg-muted/10 transition-colors"
                                         >
-                                          <Volume2 className="w-4 h-4" />
-                                          Download Audio
-                                        </a>
-                                      ) : (
-                                        <span className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-muted text-muted-foreground text-sm">
-                                          <Volume2 className="w-4 h-4" />
-                                          Audio unavailable
-                                        </span>
-                                      )}
+                                          <FileJson className="w-4 h-4" />
+                                          Download Scores
+                                        </button>
 
-                                      {/* Download Scores JSON */}
-                                      <button
-                                        onClick={(e) => { e.stopPropagation(); handleDownloadScores(); }}
-                                        className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass border border-border/40 text-foreground text-sm font-medium hover:bg-muted/10 transition-colors"
-                                      >
-                                        <FileJson className="w-4 h-4" />
-                                        Download Scores
-                                      </button>
-
-                                      {/* View in Studio */}
-                                      <Link
-                                        to={`/studio?project=${project._id}`}
-                                        onClick={(e) => e.stopPropagation()}
-                                        className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass border border-primary/30 text-primary text-sm font-medium hover:bg-primary/5 transition-colors ml-auto"
-                                      >
-                                        <ExternalLink className="w-4 h-4" />
-                                        View in Studio
-                                      </Link>
+                                        {/* View in Studio */}
+                                        <Link
+                                          to={`/studio?project=${project._id}`}
+                                          onClick={(e) => e.stopPropagation()}
+                                          className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass border border-primary/30 text-primary text-sm font-medium hover:bg-primary/5 transition-colors ml-auto"
+                                        >
+                                          <ExternalLink className="w-4 h-4" />
+                                          View in Studio
+                                        </Link>
+                                      </div>
                                     </div>
                                   </td>
                                 </motion.tr>

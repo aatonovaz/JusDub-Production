@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     # CORS - will be parsed from comma-separated string
     allowed_origins: str = "http://localhost:3000,http://localhost:5173"
     
+    # Razorpay
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    
     # Upload
     max_upload_size: int = 500_000_000  # 500MB
     upload_dir: str = "./uploads"

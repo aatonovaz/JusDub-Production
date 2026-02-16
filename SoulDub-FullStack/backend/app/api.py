@@ -137,6 +137,9 @@ async def create_dubbing_job(
             logger.error(f"Invalid video format: {video.filename}")
             raise HTTPException(400, "Invalid video format")
         
+        if authorization and authorization.startswith("Bearer "):
+            user_token = authorization.split(" ")[1]
+        
         logger.info("Creating job...")
         # Create job
         job_id = await processor.create_job(
@@ -146,7 +149,8 @@ async def create_dubbing_job(
             preserve_bgm=preserve_bgm_bool,
             hitl_mode=hitl_mode_bool,
             enable_lip_sync=enable_lip_sync_bool,
-            user_id=user_id # Pass resolved user_id
+            user_id=user_id, # Pass resolved user_id
+            user_token=user_token # Pass valid JWT for storage/db ops
         )
         
         logger.info(f"Job created with ID: {job_id}, starting background processing...")

@@ -112,6 +112,31 @@ const ResultsStep = ({ results, onReset }: Props) => {
     ? (results.audioUrl.startsWith('http') ? results.audioUrl : `${API_BASE}${results.audioUrl}`)
     : null;
 
+  const [isDownloading, setIsDownloading] = useState<string | null>(null);
+
+  const handleDownload = async (url: string, filename: string) => {
+    try {
+      setIsDownloading(filename);
+      const response = await fetch(url);
+      const blob = await response.blob();
+      const blobUrl = window.URL.createObjectURL(blob);
+
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(blobUrl);
+    } catch (error) {
+      console.error("Download failed:", error);
+      // Fallback: try direct navigation
+      window.open(url, '_blank');
+    } finally {
+      setIsDownloading(null);
+    }
+  };
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
@@ -160,15 +185,20 @@ const ResultsStep = ({ results, onReset }: Props) => {
             )}
           </div>
           {videoUrl ? (
-            <a href={videoUrl} download target="_blank" rel="noopener noreferrer" className="w-full">
-              <motion.button
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
-                className="w-full py-2.5 rounded-xl btn-gradient text-white text-sm font-medium flex items-center justify-center gap-2"
-              >
-                <Download className="w-4 h-4" /> Download Video
-              </motion.button>
-            </a>
+            <motion.button
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+              onClick={() => handleDownload(videoUrl, 'dubbed_video.mp4')}
+              disabled={isDownloading === 'dubbed_video.mp4'}
+              className="w-full py-2.5 rounded-xl btn-gradient text-white text-sm font-medium flex items-center justify-center gap-2 disabled:opacity-70"
+            >
+              {isDownloading === 'dubbed_video.mp4' ? (
+                <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              {isDownloading === 'dubbed_video.mp4' ? 'Downloading...' : 'Download Video'}
+            </motion.button>
           ) : (
             <button disabled className="w-full py-2.5 rounded-xl bg-muted text-muted-foreground text-sm font-medium flex items-center justify-center gap-2 cursor-not-allowed">
               <Download className="w-4 h-4" /> Processing...
@@ -200,15 +230,20 @@ const ResultsStep = ({ results, onReset }: Props) => {
             ))}
           </div>
           {audioUrl ? (
-            <a href={audioUrl} download target="_blank" rel="noopener noreferrer" className="w-full">
-              <motion.button
-                whileHover={{ scale: 1.05 }}
-                whileTap={{ scale: 0.95 }}
-                className="w-full py-2.5 rounded-xl glass border border-accent/40 text-accent text-sm font-medium flex items-center justify-center gap-2 hover:bg-accent/5"
-              >
-                <Download className="w-4 h-4" /> Download Audio
-              </motion.button>
-            </a>
+            <motion.button
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+              onClick={() => handleDownload(audioUrl, 'dubbed_audio.mp3')}
+              disabled={isDownloading === 'dubbed_audio.mp3'}
+              className="w-full py-2.5 rounded-xl glass border border-accent/40 text-accent text-sm font-medium flex items-center justify-center gap-2 hover:bg-accent/5 disabled:opacity-70"
+            >
+              {isDownloading === 'dubbed_audio.mp3' ? (
+                <div className="w-4 h-4 border-2 border-accent/30 border-t-accent rounded-full animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              {isDownloading === 'dubbed_audio.mp3' ? 'Downloading...' : 'Download Audio'}
+            </motion.button>
           ) : (
             <button disabled className="w-full py-2.5 rounded-xl bg-muted text-muted-foreground text-sm font-medium flex items-center justify-center gap-2 cursor-not-allowed">
               <Download className="w-4 h-4" /> Processing...

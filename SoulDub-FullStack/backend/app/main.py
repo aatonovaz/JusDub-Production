@@ -60,6 +60,10 @@ app.include_router(router, prefix="/api")
 from app.routers import auth
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 
+# Include Payment router
+from app.routers import payment
+app.include_router(payment.router, prefix="/api/payment", tags=["payment"])
+
 
 @app.get("/")
 async def root():

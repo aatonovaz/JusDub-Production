@@ -34,6 +34,21 @@ const Studio = () => {
       // Fetch project data and jump to results
       (async () => {
         try {
+          if (projectParam === "demo-project") {
+            // Load demo data directly
+            setResults({
+              lseD: 1.2,
+              lseC: 7.8,
+              processingTime: 45,
+              segmentsProcessed: 6,
+              bgmStatus: "Preserved",
+              videoUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
+              audioUrl: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3"
+            });
+            setCurrentStep(4);
+            return;
+          }
+
           const jobStatus = await api.getJobStatus(projectParam);
           if (jobStatus && (jobStatus.status === 'completed' || jobStatus.video_url)) {
             setResults({

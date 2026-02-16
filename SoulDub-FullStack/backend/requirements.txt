@@ -9,6 +9,7 @@ pydantic-settings>=2.0.0
 google-cloud-aiplatform>=1.38.0
 vertexai>=1.38.0
 modal>=0.65.0
+razorpay>=1.38.0
 
 # Audio/Video Processing
 numpy>=1.24.0

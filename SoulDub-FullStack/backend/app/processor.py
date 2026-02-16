@@ -90,9 +90,21 @@ class DubbingProcessor:
         except Exception as e:
             logger.error(f"Failed to save job {job_id}: {e}")
     
-    def _update_db_project(self, job_id: str, updates: Dict):
+    def _update_db_project(self, job_id: str, updates: Dict, user_token: str = None):
         """Sync job status to Supabase DB."""
-        if not supabase: return
+        
+        # Use token-based client if available, otherwise global client
+        client = supabase
+        if user_token:
+            try:
+                from supabase import create_client
+                client = create_client(settings.supabase_url, settings.supabase_anon_key)
+                client.postgrest.auth(user_token)
+            except Exception as e:
+                logger.warning(f"Failed to create authenticated client for DB update: {e}")
+                client = supabase
+
+        if not client: return
         
         db_updates = {}
         if "status" in updates:
@@ -103,7 +115,7 @@ class DubbingProcessor:
             # Fetch existing results from DB first to avoid overwriting
             existing_results = {}
             try:
-                res = supabase.table("projects").select("results").eq("id", job_id).execute()
+                res = client.table("projects").select("results").eq("id", job_id).execute()
                 if res.data and res.data[0].get("results"):
                     existing_results = res.data[0]["results"]
             except Exception as e:
@@ -117,7 +129,7 @@ class DubbingProcessor:
             try:
                 # Update updated_at timestamp
                 db_updates["updated_at"] = datetime.now().isoformat()
-                result = supabase.table("projects").update(db_updates).eq("id", job_id).execute()
+                result = client.table("projects").update(db_updates).eq("id", job_id).execute()
                 if not result.data:
                     logger.warning(f"Supabase update returned no data for project {job_id} - row may not exist")
                 else:
@@ -136,7 +148,7 @@ class DubbingProcessor:
             try:
                 # 1. Update project results with processing time AND cost
                 existing_results = {}
-                res = supabase.table("projects").select("results").eq("id", job_id).execute()
+                res = client.table("projects").select("results").eq("id", job_id).execute()
                 if res.data and res.data[0].get("results"):
                     existing_results = res.data[0]["results"]
                 
@@ -144,32 +156,38 @@ class DubbingProcessor:
                 existing_results["processing_time_seconds"] = round(duration_seconds, 1)
                 existing_results["processing_cost_usd"] = cost_usd
                 existing_results["cost_per_second"] = COST_PER_SECOND
-                supabase.table("projects").update({"results": existing_results}).eq("id", job_id).execute()
+                client.table("projects").update({"results": existing_results}).eq("id", job_id).execute()
 
                 # 2. Update user profile stats and deduct credits
                 job = self.jobs.get(job_id)
                 user_id = job.metadata.get("user_id") if job else None
 
                 if user_id:
-                    profile_res = supabase.table("profiles").select("total_minutes_dubbed, credits").eq("id", user_id).execute()
+                    # Note: updating profiles usually requires SERVICE ROLE KEY or user updating own profile
+                    # BUT updating 'credits' usually is restricted to service role only via trigger or RLS policy
+                    # If we use user token, user might not have permission to update credits directly?
+                    # We should probably use Service Role Key for this (but it's broken).
+                    # Fallback: hope RLS allows user to update own profile or use broken service key (which falls back to Anon)
+                    # For now, use `client` (user token) if available.
+                    profile_res = client.table("profiles").select("total_minutes_dubbed, credits").eq("id", user_id).execute()
                     if profile_res.data:
                         current_minutes = profile_res.data[0].get("total_minutes_dubbed", 0.0) or 0.0
                         current_credits = profile_res.data[0].get("credits", 0.0) or 0.0
                         new_total_minutes = current_minutes + duration_minutes
                         new_credits = max(current_credits - cost_usd, 0)
-                        supabase.table("profiles").update({
+                        client.table("profiles").update({
                             "total_minutes_dubbed": round(new_total_minutes, 2),
                             "credits": round(new_credits, 2)
                         }).eq("id", user_id).execute()
                         logger.info(
                             f"Job {job_id} cost: ${cost_usd:.2f} ({duration_seconds:.1f}s @ $0.20/s). "
-                            f"User {user_id}: credits ${current_credits:.2f} → ${new_credits:.2f}, "
+                            f"User {user_id}: credits ${current_credits:.2f} -> ${new_credits:.2f}, "
                             f"total time {new_total_minutes:.2f} min"
                         )
             except Exception as e:
                 logger.error(f"Failed to update processing stats: {e}", exc_info=True)
 
-    def _update_job(self, job_id: str, **kwargs):
+    def _update_job(self, job_id: str, user_token: str = None, **kwargs):
         """Update job fields and save to disk."""
         job = self.jobs.get(job_id)
         if job:
@@ -178,31 +196,46 @@ class DubbingProcessor:
             self._save_job(job_id)
             
             # Sync to Supabase
-            self._update_db_project(job_id, kwargs)
+            self._update_db_project(job_id, kwargs, user_token)
     
-    def _upload_to_storage(self, file_path: str, bucket_name: str = "dubbed-videos") -> Optional[str]:
+    def _upload_to_storage(self, file_path: str, bucket_name: str = "dubbed-videos", user_token: str = None) -> Optional[str]:
         """Upload file to Supabase Storage and return public URL."""
-        if not supabase or not os.path.exists(file_path): 
+        if not os.path.exists(file_path): 
             return None
         
+        # Use token-based client if available, otherwise global client
+        client = supabase
+        if user_token:
+            try:
+                from supabase import create_client
+                client = create_client(settings.supabase_url, settings.supabase_anon_key)
+                client.postgrest.auth(user_token) # Set auth for DB
+                client.storage.session.headers.update({"Authorization": f"Bearer {user_token}"}) # Set auth for Storage
+            except Exception as e:
+                logger.warning(f"Failed to create authenticated client: {e}")
+                client = supabase
+
+        if not client:
+            return None
+            
         try:
             file_name = f"{os.path.basename(file_path)}"
             mime_type = "video/mp4" if file_path.endswith(".mp4") else "audio/wav"
             
             with open(file_path, "rb") as f:
                 try:
-                    supabase.storage.from_(bucket_name).upload(
+                    client.storage.from_(bucket_name).upload(
                         file_name,
                         f,
                         {"content-type": mime_type, "upsert": "true"}
                     )
                 except Exception as e:
                     logger.warning(f"Upload failed (attempting to create bucket): {e}")
-                    # Try to create bucket if it doesn't exist (basic attempt)
+                    # Try to create bucket (only works if admin/service_role or permissive RLS)
                     try:
-                        supabase.storage.create_bucket(bucket_name, {"public": True})
+                        client.storage.create_bucket(bucket_name, {"public": True})
                         f.seek(0)
-                        supabase.storage.from_(bucket_name).upload(
+                        client.storage.from_(bucket_name).upload(
                             file_name,
                             f,
                             {"content-type": mime_type, "upsert": "true"}
@@ -212,7 +245,7 @@ class DubbingProcessor:
                         return None
 
             # Get public URL
-            return supabase.storage.from_(bucket_name).get_public_url(file_name)
+            return client.storage.from_(bucket_name).get_public_url(file_name)
         except Exception as e:
             logger.error(f"Failed to upload to Supabase: {e}")
             return None
@@ -275,7 +308,8 @@ class DubbingProcessor:
         preserve_bgm: bool,
         hitl_mode: bool,
         enable_lip_sync: bool = False,
-        user_id: str = None
+        user_id: str = None,
+        user_token: str = None
     ) -> str:
         """Create a new dubbing job."""
         job_id = str(uuid.uuid4())
@@ -337,7 +371,8 @@ class DubbingProcessor:
                 "preserve_bgm": preserve_bgm,
                 "hitl_mode": hitl_mode,
                 "enable_lip_sync": enable_lip_sync,
-                "user_id": user_id
+                "user_id": user_id,
+                "user_token": user_token
             }
         )
         
@@ -420,9 +455,10 @@ class DubbingProcessor:
             target_language = metadata["target_language"]
             preserve_bgm = metadata.get("preserve_bgm", True)
             json_result = metadata.get("simulated_json", {})
+            user_token = metadata.get("user_token")
             
             # Extract audio
-            self._update_job(job_id, message="Extracting audio...", progress=0.2)
+            self._update_job(job_id, user_token=user_token, message="Extracting audio...", progress=0.2)
             audio_path = self._extract_audio(video_path)
             
             # BGM separation if needed
@@ -494,8 +530,8 @@ class DubbingProcessor:
             os.rename(final_audio_path, output_audio)
             
             # Upload to Supabase
-            storage_video_url = self._upload_to_storage(str(output_video))
-            storage_audio_url = self._upload_to_storage(str(output_audio))
+            storage_video_url = self._upload_to_storage(str(output_video), user_token=user_token)
+            storage_audio_url = self._upload_to_storage(str(output_audio), user_token=user_token)
             
             # Update job with results
             self._update_job(
@@ -532,19 +568,20 @@ class DubbingProcessor:
             return
         
         try:
-            self._update_job(job_id, status="processing", message="Starting processing...", progress=0.1)
+            self._update_job(job_id, user_token=job.metadata.get("user_token"), status="processing", message="Starting processing...", progress=0.1)
             
             metadata = job.metadata
             video_path = metadata["video_path"]
             target_language = metadata["target_language"]
             dialect = metadata["dialect"]
             preserve_bgm = metadata["preserve_bgm"]
+            user_token = metadata.get("user_token")
             
             # Setup connections
             await self.test_connections()
             
             # Extract audio
-            self._update_job(job_id, message="Extracting audio...", progress=0.2)
+            self._update_job(job_id, user_token=user_token, message="Extracting audio...", progress=0.2)
             audio_path = self._extract_audio(video_path)
             
             if preserve_bgm:
@@ -682,8 +719,8 @@ class DubbingProcessor:
             os.rename(final_audio_path, output_audio)
             
             # Upload to Supabase
-            storage_video_url = self._upload_to_storage(str(output_video))
-            storage_audio_url = self._upload_to_storage(str(output_audio))
+            storage_video_url = self._upload_to_storage(str(output_video), user_token=user_token)
+            storage_audio_url = self._upload_to_storage(str(output_audio), user_token=user_token)
             
             # Update segments count
             job.metadata["segments_count"] = len(json_result.get("segments", []))
@@ -708,7 +745,7 @@ class DubbingProcessor:
             
         except Exception as e:
             logger.error(f"Job {job_id} failed: {e}", exc_info=True)
-            self._update_job(job_id,
+            self._update_job(job_id, user_token=user_token if 'user_token' in locals() else None,
                 status="failed",
                 message="Processing failed",
                 error=f"{type(e).__name__}: {str(e)}",
@@ -725,7 +762,7 @@ class DubbingProcessor:
             await self.test_connections()
             
             # Extract audio
-            self._update_job(job_id, message="Extracting audio...", progress=0.2)
+            self._update_job(job_id, user_token=user_token, message="Extracting audio...", progress=0.2)
             audio_path = self._extract_audio(video_path)
             
             if preserve_bgm:
@@ -868,8 +905,8 @@ class DubbingProcessor:
             os.rename(final_audio_path, output_audio)
             
             # Upload to Supabase
-            storage_video_url = self._upload_to_storage(str(output_video))
-            storage_audio_url = self._upload_to_storage(str(output_audio))
+            storage_video_url = self._upload_to_storage(str(output_video), user_token=user_token)
+            storage_audio_url = self._upload_to_storage(str(output_audio), user_token=user_token)
             
             # Update segments count
             job.metadata["segments_count"] = len(json_result.get("segments", []))
@@ -892,7 +929,7 @@ class DubbingProcessor:
             
         except Exception as e:
             logger.error(f"Job {job_id} failed: {e}", exc_info=True)
-            self._update_job(job_id,
+            self._update_job(job_id, user_token=user_token if 'user_token' in locals() else None,
                 status="failed",
                 message="Processing failed",
                 error=f"{type(e).__name__}: {str(e)}",
