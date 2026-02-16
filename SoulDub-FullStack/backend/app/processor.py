@@ -100,19 +100,30 @@ class DubbingProcessor:
         if "video_url" in updates:
             db_updates["target_file_url"] = updates["video_url"]
         if "audio_url" in updates:
-            # We store audio URL in results JSON since there's no dedicated column, 
-            # or we could add a column. For now, let's put it in results.
-            if "results" not in db_updates:
-                db_updates["results"] = {}
-            db_updates["results"]["dubbed_audio_url"] = updates["audio_url"]
+            # Fetch existing results from DB first to avoid overwriting
+            existing_results = {}
+            try:
+                res = supabase.table("projects").select("results").eq("id", job_id).execute()
+                if res.data and res.data[0].get("results"):
+                    existing_results = res.data[0]["results"]
+            except Exception as e:
+                logger.warning(f"Failed to fetch existing results for merge: {e}")
+            
+            # Merge audio URL into existing results
+            existing_results["dubbed_audio_url"] = updates["audio_url"]
+            db_updates["results"] = existing_results
             
         if db_updates:
             try:
                 # Update updated_at timestamp
                 db_updates["updated_at"] = datetime.now().isoformat()
-                supabase.table("projects").update(db_updates).eq("id", job_id).execute()
+                result = supabase.table("projects").update(db_updates).eq("id", job_id).execute()
+                if not result.data:
+                    logger.warning(f"Supabase update returned no data for project {job_id} - row may not exist")
+                else:
+                    logger.info(f"Successfully synced project {job_id} to Supabase: {list(db_updates.keys())}")
             except Exception as e:
-                logger.warning(f"Failed to update Supabase project: {e}")
+                logger.error(f"Failed to update Supabase project {job_id}: {e}", exc_info=True)
 
     def _update_job(self, job_id: str, **kwargs):
         """Update job fields and save to disk."""

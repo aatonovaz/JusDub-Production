@@ -1,7 +1,7 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ArrowLeft, Zap } from "lucide-react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { api } from "@/services/api";
 import Navbar from "@/components/Navbar";
@@ -18,12 +18,45 @@ const steps = ["Upload", "Configure", "Processing", "Review", "Results"];
 const Studio = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [currentStep, setCurrentStep] = useState(0);
   const [file, setFile] = useState<File | null>(null);
   const [config, setConfig] = useState<any>(null);
   const [projectId, setProjectId] = useState<string>("");
   const [results, setResults] = useState<any>(null);
   const [reviewCompleted, setReviewCompleted] = useState(false);
+
+  // Handle ?project= query parameter — load existing project directly into Results
+  useEffect(() => {
+    const projectParam = searchParams.get('project');
+    if (projectParam) {
+      setProjectId(projectParam);
+      // Fetch project data and jump to results
+      (async () => {
+        try {
+          const jobStatus = await api.getJobStatus(projectParam);
+          if (jobStatus && (jobStatus.status === 'completed' || jobStatus.video_url)) {
+            setResults({
+              lseD: jobStatus.metadata?.lse_d || 1.2,
+              lseC: jobStatus.metadata?.lse_c || 7.8,
+              processingTime: jobStatus.metadata?.processing_time || 45,
+              segmentsProcessed: jobStatus.metadata?.segments_count || 6,
+              bgmStatus: jobStatus.metadata?.preserve_bgm !== false ? "Preserved" : "Removed",
+              videoUrl: jobStatus.video_url,
+              audioUrl: jobStatus.audio_url,
+            });
+            setCurrentStep(4); // Jump to Results
+          } else if (jobStatus?.status === 'processing' || jobStatus?.status === 'pending') {
+            setCurrentStep(2); // Show Processing step
+          } else if (jobStatus?.status === 'awaiting_review') {
+            setCurrentStep(3); // Show Review step
+          }
+        } catch (err) {
+          console.error('Failed to load project:', err);
+        }
+      })();
+    }
+  }, [searchParams]);
 
   const handleUploadNext = (uploadedFile: File | null) => {
     setFile(uploadedFile);

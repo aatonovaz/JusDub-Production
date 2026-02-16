@@ -93,6 +93,8 @@ export const api = {
       status: 'processing', // or as returned
       target_language: formData.get('target_language'),
       dialect: formData.get('dialect'),
+      source_file_url: formData.get('name'), // Store original filename
+      original_file_name: formData.get('name'),
       settings: {
         bgmPreservation: formData.get('preserve_bgm'),
         hitlMode: formData.get('hitl_mode'),
@@ -118,21 +120,62 @@ export const api = {
 
     if (error) throw error;
 
-    // Map to expected frontend format
-    return {
-      projects: data.map(p => ({
-        _id: p.id,
-        name: p.name,
-        status: p.status,
-        createdAt: p.created_at,
-        targetLanguage: p.target_language,
-        dialect: p.dialect,
-        originalFileName: p.source_file_url?.split('/').pop() || p.name,
-        dubbedVideoUrl: p.target_file_url,
-        dubbedAudioUrl: p.results?.dubbed_audio_url,
-        results: p.results || null,
-      }))
-    };
+    // For completed projects missing URLs, try to sync from backend job status
+    const projects = await Promise.all(
+      data.map(async (p: any) => {
+        let videoUrl = p.target_file_url;
+        let audioUrl = p.results?.dubbed_audio_url;
+
+        // Self-heal: if completed but missing URLs, fetch from backend
+        if (p.status === 'completed' && (!videoUrl || !audioUrl)) {
+          try {
+            const jobStatus = await safeFetch(`${API_BASE}/job/${p.id}`, {
+              headers: await getAuthHeaders(),
+            });
+            if (jobStatus) {
+              if (!videoUrl && jobStatus.video_url) {
+                videoUrl = jobStatus.video_url;
+              }
+              if (!audioUrl && jobStatus.audio_url) {
+                audioUrl = jobStatus.audio_url;
+              }
+              // Sync back to Supabase for future loads
+              const syncUpdates: any = {};
+              if (jobStatus.video_url && !p.target_file_url) {
+                syncUpdates.target_file_url = jobStatus.video_url;
+              }
+              if (jobStatus.audio_url && !p.results?.dubbed_audio_url) {
+                syncUpdates.results = {
+                  ...(p.results || {}),
+                  dubbed_audio_url: jobStatus.audio_url,
+                };
+              }
+              if (Object.keys(syncUpdates).length > 0) {
+                await supabase.from('projects').update(syncUpdates).eq('id', p.id);
+                console.log(`Synced missing URLs for project ${p.id}`);
+              }
+            }
+          } catch (e) {
+            console.warn(`Could not sync URLs for project ${p.id}:`, e);
+          }
+        }
+
+        return {
+          _id: p.id,
+          name: p.name,
+          status: p.status,
+          createdAt: p.created_at,
+          targetLanguage: p.target_language,
+          dialect: p.dialect,
+          originalFileName: p.source_file_url?.split('/').pop() || p.name,
+          dubbedVideoUrl: videoUrl,
+          dubbedAudioUrl: audioUrl,
+          results: p.results || null,
+        };
+      })
+    );
+
+    return { projects };
   },
 
   getProject: async (id: string) => {
