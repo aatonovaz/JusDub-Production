@@ -246,10 +246,26 @@ class DubbingProcessor:
         if user_id:
              try:
                  from app.routers.auth import supabase
+                 # Check for duplicates and ensure unique name
+                 original_name = video.filename
+                 final_name = original_name
+                 
+                 # Fetch existing project names for this user that match the pattern
+                 # Ideally we'd do a prefix match, but fetching all names is safer for small counts
+                 res = supabase.table("projects").select("name").eq("user_id", user_id).execute()
+                 existing_names = {row['name'] for row in res.data} if res.data else set()
+                 
+                 counter = 1
+                 name_root, name_ext = os.path.splitext(original_name)
+                 
+                 while final_name in existing_names:
+                     final_name = f"{name_root} ({counter}){name_ext}"
+                     counter += 1
+                 
                  project_data = {
                      "id": job_id,
                      "user_id": user_id,
-                     "name": video.filename,
+                     "name": final_name,
                      "status": "pending",
                      "target_language": target_language,
                      "dialect": dialect,
@@ -257,7 +273,7 @@ class DubbingProcessor:
                      "original_file_name": video.filename
                  }
                  supabase.table("projects").insert(project_data).execute()
-                 logger.info(f"Created project record for API user {user_id}")
+                 logger.info(f"Created project record '{final_name}' for API user {user_id}")
              except Exception as e:
                  logger.error(f"Failed to create project record: {e}")
         
@@ -691,6 +707,11 @@ class DubbingProcessor:
                 Process the provided audio file with segmentation and translation.
                 - Target Language: {target_language}
                 - Dialect/Style: {dialect}
+                
+                IMPORTANT: Capture ALL speech from the very beginning to the very end of the audio.
+                Do NOT miss any trailing words or sentences at the end. Every spoken word must appear
+                in the segments array with accurate start_time and end_time timestamps.
+                
                 Generate complete JSON output.
                 """
                 logger.info(f"Calling Vertex AI for translation to {target_language} ({dialect})")
@@ -846,10 +867,14 @@ class DubbingProcessor:
             
             # Check if we have matching segment counts
             if len(aligned_segments_data) != len(segments):
-                logger.warning(f"Alignment mismatch: JSON has {len(segments)} segments, SRT has {len(aligned_segments_data)}. Using best effort mapping.")
+                logger.warning(
+                    f"Alignment mismatch: Gemini={len(segments)} segments, SRT={len(aligned_segments_data)} segments. "
+                    f"Using best effort mapping. Last words may be affected if SRT has fewer segments."
+                )
             
             # Update timestamps in the original JSON
             # We assume the order is preserved as we passed the transcript array
+            aligned_count = 0
             for i, seg in enumerate(segments):
                 if i < len(aligned_segments_data):
                     start, end, text = aligned_segments_data[i]
@@ -858,11 +883,15 @@ class DubbingProcessor:
                     seg["start_time"] = start
                     seg["end_time"] = end
                     seg["duration"] = end - start
-                    
-                    # Optional: Verify text match logic could go here, but strict order is usually safer 
-                    # with forced alignment on provided transcript
+                    aligned_count += 1
+                else:
+                    # Segment not aligned — keep Gemini timestamps but warn
+                    logger.warning(
+                        f"Segment {i} ('{seg.get('original_text', '')[:40]}...') not covered by aligner, "
+                        f"keeping Gemini timestamps: {seg.get('start_time')}-{seg.get('end_time')}"
+                    )
             
-            logger.info(f"Timestamp alignment complete. Updated {min(len(segments), len(aligned_segments_data))} segments.")
+            logger.info(f"Timestamp alignment complete. Aligned {aligned_count}/{len(segments)} segments.")
             return json_result
             
         except Exception as e:
@@ -1186,7 +1215,8 @@ class DubbingProcessor:
                 if start_ms > current_pos_ms:
                     gap_duration = start_ms - current_pos_ms
                     if gap_duration > 0:
-                        gap = original[current_pos_ms:start_ms]
+                        # Use BGM for gap to prevent original vocal leak
+                        gap = bgm[current_pos_ms:start_ms]
                         
                         # Apply crossfade if final is not empty
                         if len(final) > 0:
@@ -1194,7 +1224,7 @@ class DubbingProcessor:
                         else:
                             final += gap
                         
-                        logger.debug(f"Added original audio gap: {current_pos_ms}ms - {start_ms}ms")
+                        logger.debug(f"Added BGM gap (no original voice): {current_pos_ms}ms - {start_ms}ms")
                 
                 # 2. Add TTS + BGM for this segment
                 segment_duration_ms = end_ms - start_ms
@@ -1502,8 +1532,9 @@ class DubbingProcessor:
                 # 1. Add ORIGINAL audio for gap before this segment
                 if new_start_ms > current_new_pos_ms:
                     # Gap in new timeline corresponds to same gap in original
+                    # Use BGM instead of original audio to prevent vocal leak
                     gap_duration_ms = new_start_ms - current_new_pos_ms
-                    gap_original = original[current_orig_pos_ms:current_orig_pos_ms + gap_duration_ms]
+                    gap_original = bgm[current_orig_pos_ms:current_orig_pos_ms + gap_duration_ms]
                     
                     # Pad if gap_original is shorter
                     if len(gap_original) < gap_duration_ms:
@@ -1513,7 +1544,7 @@ class DubbingProcessor:
                         )
                     
                     final += gap_original
-                    logger.debug(f"Added original audio gap: {current_new_pos_ms}ms - {new_start_ms}ms")
+                    logger.debug(f"Added BGM gap (no original voice): {current_new_pos_ms}ms - {new_start_ms}ms")
                 
                 # 2. Add TTS audio at full natural duration for speech segment
                 if tts_path and os.path.exists(tts_path):
@@ -1616,6 +1647,8 @@ class DubbingProcessor:
         output_path = video_path.replace('.mp4', f'_final_{int(time.time())}.mp4')
         
         # Use high-quality AAC encoding with proper bitrate
+        # NOTE: Do NOT use -shortest flag — it truncates the video if audio is even
+        # slightly shorter, which cuts off the last words of dubbed speech.
         subprocess.run([
             'ffmpeg', '-i', video_path, '-i', audio_path,
             '-c:v', 'copy',  # Copy video stream without re-encoding
@@ -1624,7 +1657,6 @@ class DubbingProcessor:
             '-ar', '44100',  # Sample rate
             '-ac', '2',      # Stereo
             '-map', '0:v:0', '-map', '1:a:0',  # Map video from input 0, audio from input 1
-            '-shortest',     # Match shortest stream duration
             output_path, '-y'
         ], check=True, capture_output=True)
         

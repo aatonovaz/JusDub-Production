@@ -79,18 +79,26 @@ async def create_dubbing_job(
             
     # Check Bearer Token
     elif authorization and authorization.startswith("Bearer "):
-         # We accept the token but don't strictly validate it here for now (Processor does some checks? Or maybe we should).
-         # For simplicity, if token is present, we assume frontend handled auth. 
-         # ideally we should validate, but processor.create_job implementation handles job creation.
-         # Let's validate to get user_ID for logging/tracking if needed.
-         # For now, we proceed.
-         pass
+         try:
+             token = authorization.split(" ")[1]
+             from app.routers.auth import supabase # Re-use client
+             user = supabase.auth.get_user(token)
+             if user and user.user:
+                 user_id = user.user.id
+                 logger.info(f"Authenticated via Bearer Token for user {user_id}")
+             else:
+                 logger.warning("Invalid Bearer token provided or user not found")
+         except Exception as e:
+             logger.error(f"Failed to resolve user from Bearer token: {e}")
+             # We proceed without user_id (anonymous/untracked in backend) but log error
+             pass
     else:
         # No auth provided?
         # If the endpoint was previously public-ish or handled differently, we might break it.
         # But 'create_project' in api.ts sends token.
         # Let's enforce finding a user if we want strict attribution.
         # For now, we'll proceed but log warning if no auth.
+        logger.warning("No authentication provided for dubbing job")
         pass
 
     """Create a new dubbing job."""

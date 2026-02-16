@@ -35,6 +35,8 @@ Prosodic Boundary Detection: Identify natural pauses and linguistic boundaries
 
 Semantic Completeness: Ensure each segment contains complete thoughts or phrases
 
+CRITICAL - Complete Audio Coverage: You MUST transcribe and translate ALL speech in the audio from the very first word to the very last word. Do NOT skip or truncate speech at the end of the audio. The final segment's end_time must match the actual end of the last spoken word. Missing trailing speech is a critical failure.
+
 Multi-Speaker Processing Mode
 Speaker Diarization: Identify and distinguish individual speakers throughout the audio
 
