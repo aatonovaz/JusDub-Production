@@ -125,6 +125,50 @@ class DubbingProcessor:
             except Exception as e:
                 logger.error(f"Failed to update Supabase project {job_id}: {e}", exc_info=True)
 
+        # Handle processing duration update
+        if "processing_duration_minutes" in updates:
+            duration_minutes = updates["processing_duration_minutes"]
+            duration_minutes = updates["processing_duration_minutes"]
+            duration_seconds = duration_minutes * 60.0
+            COST_PER_SECOND = 0.20  # $0.20 per second of processing
+            cost_usd = round(duration_seconds * COST_PER_SECOND, 2)
+
+            try:
+                # 1. Update project results with processing time AND cost
+                existing_results = {}
+                res = supabase.table("projects").select("results").eq("id", job_id).execute()
+                if res.data and res.data[0].get("results"):
+                    existing_results = res.data[0]["results"]
+                
+                existing_results["processing_time_minutes"] = round(duration_minutes, 2)
+                existing_results["processing_time_seconds"] = round(duration_seconds, 1)
+                existing_results["processing_cost_usd"] = cost_usd
+                existing_results["cost_per_second"] = COST_PER_SECOND
+                supabase.table("projects").update({"results": existing_results}).eq("id", job_id).execute()
+
+                # 2. Update user profile stats and deduct credits
+                job = self.jobs.get(job_id)
+                user_id = job.metadata.get("user_id") if job else None
+
+                if user_id:
+                    profile_res = supabase.table("profiles").select("total_minutes_dubbed, credits").eq("id", user_id).execute()
+                    if profile_res.data:
+                        current_minutes = profile_res.data[0].get("total_minutes_dubbed", 0.0) or 0.0
+                        current_credits = profile_res.data[0].get("credits", 0.0) or 0.0
+                        new_total_minutes = current_minutes + duration_minutes
+                        new_credits = max(current_credits - cost_usd, 0)
+                        supabase.table("profiles").update({
+                            "total_minutes_dubbed": round(new_total_minutes, 2),
+                            "credits": round(new_credits, 2)
+                        }).eq("id", user_id).execute()
+                        logger.info(
+                            f"Job {job_id} cost: ${cost_usd:.2f} ({duration_seconds:.1f}s @ $0.20/s). "
+                            f"User {user_id}: credits ${current_credits:.2f} → ${new_credits:.2f}, "
+                            f"total time {new_total_minutes:.2f} min"
+                        )
+            except Exception as e:
+                logger.error(f"Failed to update processing stats: {e}", exc_info=True)
+
     def _update_job(self, job_id: str, **kwargs):
         """Update job fields and save to disk."""
         job = self.jobs.get(job_id)
@@ -482,12 +526,194 @@ class DubbingProcessor:
     
     async def process_job(self, job_id: str):
         """Process a dubbing job."""
+        start_time = time.time()
         job = self.jobs.get(job_id)
         if not job:
             return
         
         try:
             self._update_job(job_id, status="processing", message="Starting processing...", progress=0.1)
+            
+            metadata = job.metadata
+            video_path = metadata["video_path"]
+            target_language = metadata["target_language"]
+            dialect = metadata["dialect"]
+            preserve_bgm = metadata["preserve_bgm"]
+            
+            # Setup connections
+            await self.test_connections()
+            
+            # Extract audio
+            self._update_job(job_id, message="Extracting audio...", progress=0.2)
+            audio_path = self._extract_audio(video_path)
+            
+            if preserve_bgm:
+                # Parallel processing
+                self._update_job(job_id, message="Processing translation and BGM separation...", progress=0.3)
+                
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    gemini_future = executor.submit(
+                        self._call_gemini, audio_path, target_language, dialect
+                    )
+                    bgm_future = executor.submit(
+                        self._separate_bgm, audio_path
+                    )
+                    
+                    json_result = gemini_future.result()
+                    bgm_path, vocals_path = bgm_future.result()
+                
+                self._update_job(job_id, progress=0.45)
+            else:
+                self._update_job(job_id, message="Processing translation...", progress=0.3)
+                json_result = self._call_gemini(audio_path, target_language, dialect)
+                vocals_path = audio_path
+                bgm_path = None
+                self._update_job(job_id, progress=0.45)
+            
+            # Extract source language from Gemini response for alignment
+            source_language = "english"  # default fallback
+            if isinstance(json_result, dict):
+                trans_metadata = json_result.get("translation_metadata", {})
+                source_language = trans_metadata.get("source_language", "english")
+            elif isinstance(json_result, list) and len(json_result) > 0:
+                trans_metadata = json_result[0].get("translation_metadata", {})
+                source_language = trans_metadata.get("source_language", "english")
+            
+            logger.info(f"Detected source language for alignment: {source_language}")
+            
+            # Align timestamps using Modal timestamp aligner with SOURCE language
+            self._update_job(job_id, message="Aligning timestamps...", progress=0.48)
+            json_result = await self._align_timestamps(audio_path, json_result, source_language)
+            self._update_job(job_id, progress=0.5)
+            
+            # Store intermediate data for HITL mode
+            metadata["json_result"] = json_result
+            metadata["vocals_path"] = vocals_path
+            metadata["bgm_path"] = bgm_path
+            metadata["audio_path"] = audio_path
+            
+            # Check if HITL mode - pause for review
+            if metadata.get("hitl_mode"):
+                if isinstance(json_result, dict):
+                    segments_list = json_result.get("segments", [])
+                elif isinstance(json_result, list):
+                    segments_list = json_result
+                else:
+                    segments_list = []
+                
+                # Convert segments
+                simplified_segments = []
+                for seg in segments_list:
+                    if isinstance(seg, dict):
+                        simplified_segments.append({
+                            "chunk_id": seg.get("chunk_id", 0),
+                            "start_time": seg.get("start_time", 0.0),
+                            "end_time": seg.get("end_time", 0.0),
+                            "original_text": seg.get("original_text", ""),
+                            "translated_text": seg.get("translated_text", ""),
+                            "speaker_id": seg.get("speaker_id", "spk_0")
+                        })
+                
+                # Store translation for review
+                self.translations[job_id] = {
+                    "segments": simplified_segments,
+                    "metadata": {
+                        "target_language": target_language,
+                        "dialect": dialect,
+                        "total_segments": len(simplified_segments)
+                    }
+                }
+                
+                self._update_job(job_id, 
+                    status="awaiting_review", 
+                    message="Translation ready for review",
+                    translation_ready=True,
+                    progress=0.5
+                )
+                
+                logger.info(f"Job {job_id} paused for review in HITL mode")
+                return  # Stop here and wait for user review
+            
+            # Continue with automated processing
+            # Process TTS segments
+            self._update_job(job_id, message="Generating dubbed audio...", progress=0.6)
+            
+            tts_segments = self._process_tts_segments(
+                json_result, vocals_path, job
+            )
+            
+            self._update_job(job_id, progress=0.8)
+            
+            # Assemble audio using time-warped approach
+            self._update_job(job_id, message="Time-warping video to match speech...")
+            warped_video, new_timeline = self._time_warp_video(video_path, tts_segments)
+            
+            self._update_job(job_id, message="Assembling final audio (time-warped)...", progress=0.85)
+            final_audio_path = self._assemble_hybrid_timewarped(audio_path, bgm_path, tts_segments, new_timeline)
+            
+            self._update_job(job_id, progress=0.9)
+            
+            # Merge warped video with assembled audio
+            self._update_job(job_id, message="Creating final video...")
+            final_video_path = self._merge_audio_video(warped_video, final_audio_path)
+            
+            # Apply lip-sync if enabled
+            enable_lip_sync = metadata.get("enable_lip_sync", False)
+            if enable_lip_sync:
+                self._update_job(job_id, message="Applying AI lip-sync...", progress=0.95)
+                try:
+                    final_video_path = await self._apply_lip_sync(final_video_path, final_audio_path)
+                except Exception as e:
+                    error_msg = str(e)
+                    if "Multi-speaker" in error_msg:
+                        logger.warning(f"Lip-sync skipped due to multi-speaker detection: {e}")
+                        job.metadata["lip_sync_skipped"] = "multi_speaker"
+                        job.metadata["lip_sync_error"] = error_msg
+                    else:
+                        logger.warning(f"Lip-sync failed, continuing without: {e}")
+                        job.metadata["lip_sync_skipped"] = "error"
+                        job.metadata["lip_sync_error"] = error_msg
+            
+            # Move to outputs
+            output_video = Path(settings.output_dir) / f"{job_id}_final.mp4"
+            output_audio = Path(settings.output_dir) / f"{job_id}_audio.wav"
+            
+            os.rename(final_video_path, output_video)
+            os.rename(final_audio_path, output_audio)
+            
+            # Upload to Supabase
+            storage_video_url = self._upload_to_storage(str(output_video))
+            storage_audio_url = self._upload_to_storage(str(output_audio))
+            
+            # Update segments count
+            job.metadata["segments_count"] = len(json_result.get("segments", []))
+            
+            # Update job
+            duration_minutes = (time.time() - start_time) / 60.0
+            self._update_job(
+                job_id,
+                status="completed",
+                progress=1.0,
+                message="Processing completed successfully",
+                video_url=storage_video_url or f"/outputs/{output_video.name}",
+                audio_url=storage_audio_url or f"/outputs/{output_audio.name}",
+                completed_at=datetime.now(),
+                processing_duration_minutes=duration_minutes
+            )
+            
+            # Cleanup
+            self._cleanup_temp_files([video_path, audio_path])
+            if preserve_bgm:
+                self._cleanup_temp_files([bgm_path, vocals_path])
+            
+        except Exception as e:
+            logger.error(f"Job {job_id} failed: {e}", exc_info=True)
+            self._update_job(job_id,
+                status="failed",
+                message="Processing failed",
+                error=f"{type(e).__name__}: {str(e)}",
+                completed_at=datetime.now()
+            )
             
             metadata = job.metadata
             video_path = metadata["video_path"]

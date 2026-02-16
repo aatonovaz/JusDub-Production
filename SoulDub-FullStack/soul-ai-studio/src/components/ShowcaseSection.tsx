@@ -64,9 +64,8 @@ const ShowcaseSection = () => {
                     animate={isInView ? { opacity: 1, y: 0 } : {}}
                     transition={{ duration: 0.7 }}
                 >
-                    <span className="text-accent text-sm font-semibold uppercase tracking-[0.2em] mb-4 inline-block">Real Samples</span>
                     <h2 className="font-display text-4xl sm:text-5xl md:text-6xl font-bold mb-6">
-                        See SoulDub in <span className="text-gradient">Action</span>
+                        See JusDub in <span className="text-gradient">Action</span>
                     </h2>
                     <p className="text-muted-foreground text-lg max-w-2xl mx-auto leading-relaxed">
                         Watch how our AI transforms content across different Indian dialects while preserving the original emotion.

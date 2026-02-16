@@ -169,8 +169,9 @@ const Dashboard = () => {
           {/* Stats Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-8">
             {[
-              { icon: Clock, label: "Total Minutes Dubbed", value: user.totalMinutesDubbed || 0, suffix: " min", color: "primary" },
-              { icon: Zap, label: "Credits Remaining", value: user.credits, suffix: " min", color: "accent" },
+              { icon: Clock, label: "Time Used", value: user.totalMinutesDubbed || 0, suffix: " min", color: "primary" },
+              { icon: CreditCard, label: "Processing Cost", value: (user.totalMinutesDubbed || 0) * 0.50, prefix: "$", suffix: "", color: "primary" },
+              { icon: Zap, label: "Credits Remaining", value: user.credits, prefix: "$", suffix: "", color: "accent" },
               { icon: FolderOpen, label: "Projects Completed", value: user.projectsCompleted || 0, suffix: "", color: "primary" },
               { icon: Trash2, label: "Projects Deleted", value: user.projectsDeleted || 0, suffix: "", color: "red" },
             ].map((stat, i) => (
@@ -187,11 +188,12 @@ const Dashboard = () => {
                   stat.color === 'red' ? 'text-red-400' : 'text-primary'
                   }`} />
                 <p className="text-3xl font-bold mb-1">
-                  <AnimatedCounter value={stat.value} />{stat.suffix}
+                  {stat.prefix}<AnimatedCounter value={stat.value} />{stat.suffix}
                 </p>
                 <p className="text-xs text-muted-foreground">{stat.label}</p>
               </motion.div>
-            ))}
+            ))
+            }
           </div>
 
           {/* Tabs */}
@@ -461,8 +463,7 @@ const Dashboard = () => {
               ) : (
                 <div className="rounded-xl bg-muted/20 p-6 text-center">
                   <Key className="w-8 h-8 text-muted-foreground/30 mx-auto mb-3" />
-                  <p className="text-sm text-muted-foreground">No API keys generated yet</p>
-                  <p className="text-xs text-muted-foreground/50 mt-1">Generate a key to access the SoulDub API</p>
+                  <p className="text-xs text-muted-foreground/50 mt-1">Generate a key to access the JusDub API</p>
                 </div>
               )}
             </motion.div>

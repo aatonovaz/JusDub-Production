@@ -23,7 +23,7 @@ const Navbar = () => {
 
   // Build nav links based on auth state
   const navLinks = user
-    ? [...baseLinks, { label: "Dashboard", href: "/dashboard" }]
+    ? [...baseLinks, { label: "Dashboard", href: "/dashboard" }, { label: "Billing", href: "/billing" }]
     : [...baseLinks, { label: "Login", href: "/login" }];
 
   useEffect(() => {

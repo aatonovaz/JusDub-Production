@@ -104,10 +104,8 @@ export const api = {
 
     if (error) console.error("Supabase sync error:", error);
 
-    // Deduct credit
-    await supabase.from('profiles').update({
-      credits: (profile?.credits || 0) - 1
-    }).eq('id', user.id);
+    // Credit deduction now happens in backend after processing completes
+    // based on real processing time at $0.02/sec
 
     return res;
   },
@@ -242,12 +240,12 @@ export const api = {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
       // Fetch current stats
-      const { data: profile } = await supabase.from('profiles').select('projects_completed, total_minutes_dubbed').eq('id', user.id).single();
+      const { data: profile } = await supabase.from('profiles').select('projects_completed').eq('id', user.id).single();
 
       if (profile) {
         await supabase.from('profiles').update({
           projects_completed: (profile.projects_completed || 0) + 1,
-          total_minutes_dubbed: (profile.total_minutes_dubbed || 0) + 1.0,
+          // total_minutes_dubbed is updated by backend with real processing time
         }).eq('id', user.id);
       }
     }
@@ -344,5 +342,10 @@ export const api = {
     });
 
     return res.api_key;
+  },
+
+  // System Status
+  getStatus: async () => {
+    return safeFetch(`${API_BASE}/status`);
   },
 };

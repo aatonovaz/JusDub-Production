@@ -13,6 +13,7 @@ import Login from "./pages/Login";
 import Signup from "./pages/Signup";
 import Studio from "./pages/Studio";
 import Dashboard from "./pages/Dashboard";
+import Billing from "./pages/Billing";
 import Pricing from "./pages/Pricing";
 import Demo from "./pages/Demo";
 import Docs from "./pages/Docs";
@@ -51,6 +52,7 @@ const App = () => (
                 <Route path="/signup" element={<Signup />} />
                 <Route path="/studio" element={<ProtectedRoute><Studio /></ProtectedRoute>} />
                 <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+                <Route path="/billing" element={<ProtectedRoute><Billing /></ProtectedRoute>} />
                 <Route path="/pricing" element={<Pricing />} />
                 <Route path="/demo" element={<Demo />} />
                 <Route path="/docs" element={<Docs />} />

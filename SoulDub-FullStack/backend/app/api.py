@@ -13,7 +13,10 @@ from app.models import (
     TranslationReview,
     TranslationUpdate,
     TranslationSegment,
-    TTSPreviewRequest
+    TTSPreviewRequest,
+    StatusResponse,
+    ServiceStatus,
+    Incident
 )
 
 logger = logging.getLogger(__name__)
@@ -21,6 +24,23 @@ router = APIRouter()
 
 # Global processor instance
 processor = DubbingProcessor()
+
+
+@router.get("/status", response_model=StatusResponse)
+async def get_system_status():
+    """Get system status dashboard data."""
+    # Mock data for now - could be replaced with real health checks later
+    return StatusResponse(
+        overall_status="operational",
+        services=[
+            ServiceStatus(name="Web Application", status="operational", icon="Globe"),
+            ServiceStatus(name="API Server", status="operational", icon="Server"),
+            ServiceStatus(name="Database", status="operational", icon="Database"),
+            ServiceStatus(name="AI Engine", status="operational", icon="Cpu"),
+            ServiceStatus(name="Payment Systems", status="operational", icon="Activity")
+        ],
+        incidents=[]
+    )
 
 
 @router.post("/test-connection", response_model=ConnectionTestResponse)

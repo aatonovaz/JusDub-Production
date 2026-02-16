@@ -72,3 +72,27 @@ class TTSPreviewRequest(BaseModel):
     speaker_id: str = "spk_0"
     force_regenerate: bool = False
 
+
+class ServiceStatus(BaseModel):
+    """Service status model."""
+    name: str
+    status: str  # operational, degraded, outage
+    icon: str    # Icon name for frontend mapping
+
+
+class Incident(BaseModel):
+    """Incident model."""
+    id: int
+    title: str
+    status: str  # investigating, identified, monitoring, resolved, completed
+    date: str
+    duration: str
+    description: str
+
+
+class StatusResponse(BaseModel):
+    """Status page response."""
+    overall_status: str  # operational, partial_outage, major_outage
+    services: List[ServiceStatus]
+    incidents: List[Incident]
+
