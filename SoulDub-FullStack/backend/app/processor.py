@@ -76,6 +76,88 @@ class DubbingProcessor:
         # Load existing jobs from disk
         self._load_jobs()
     
+    def _filter_non_speech_segments(self, json_result: Dict) -> Dict:
+        """Remove paralinguistic/non-speech segments that would crash the MMS aligner.
+        
+        MMS only handles real spoken language. Segments with laughter markers,
+        standalone fillers, sound effects, or empty text will cause alignment failure.
+        The pipeline automatically preserves original audio for gaps between segments,
+        so removing these is safe and correct.
+        """
+        import re
+        
+        # Patterns that indicate non-speech content
+        NON_SPEECH_PATTERNS = [
+            r'^\s*\[.*\]\s*$',           # [laughter], [music], [applause], etc.
+            r'^\s*\(.*\)\s*$',           # (laughs), (sighs), (coughs), etc.
+            r'^\s*<.*>\s*$',             # <laughter>, <music>, etc.
+            r'^\s*[\*].*[\*]\s*$',       # *laughs*, *sighs*, etc.
+            r'^\s*(um|uh|hmm|hm|mm|ah|oh|mhm)\s*$',  # English standalone fillers
+            r'^\s*(अम|आह|हम्म|उम|ओह|हाँ|ना)\s*$',    # Hindi standalone fillers  
+            r'^\s*हा+\s*$',              # हाहाहा (laughter)
+            r'^\s*ha+\s*$',              # hahaha (laughter)
+        ]
+        compiled_patterns = [re.compile(p, re.IGNORECASE) for p in NON_SPEECH_PATTERNS]
+        
+        def is_non_speech(text: str) -> bool:
+            """Check if text is non-speech content."""
+            if not text or not text.strip():
+                return True
+            text = text.strip()
+            # Check against patterns
+            for pattern in compiled_patterns:
+                if pattern.match(text):
+                    return True
+            # Very short text (1-2 chars) that's likely just a filler
+            if len(text) <= 2 and not any('\u0900' <= c <= '\u0D7F' for c in text):
+                return True  # Too short and not Indic script
+            return False
+        
+        if isinstance(json_result, dict):
+            segments = json_result.get("segments", [])
+        elif isinstance(json_result, list):
+            segments = json_result
+        else:
+            return json_result
+        
+        original_count = len(segments)
+        filtered = []
+        removed_texts = []
+        
+        for seg in segments:
+            if isinstance(seg, dict):
+                original_text = seg.get("original_text", "")
+                translated_text = seg.get("translated_text", "")
+                
+                # Remove if both texts are non-speech, or if translated_text is non-speech
+                if is_non_speech(translated_text) and is_non_speech(original_text):
+                    removed_texts.append(f"[{original_text}] → [{translated_text}]")
+                    continue
+                elif is_non_speech(translated_text):
+                    removed_texts.append(f"translated non-speech: [{translated_text}]")
+                    continue
+                    
+                filtered.append(seg)
+            else:
+                filtered.append(seg)
+        
+        # Re-index chunk_ids
+        for i, seg in enumerate(filtered):
+            if isinstance(seg, dict):
+                seg["chunk_id"] = i
+        
+        removed_count = original_count - len(filtered)
+        if removed_count > 0:
+            logger.info(f"Filtered {removed_count} non-speech segments: {removed_texts}")
+        
+        if isinstance(json_result, dict):
+            json_result["segments"] = filtered
+        elif isinstance(json_result, list):
+            json_result = filtered
+        
+        logger.info(f"Segment filter: {original_count} → {len(filtered)} segments ({removed_count} non-speech removed)")
+        return json_result
+    
     def _save_job(self, job_id: str):
         """Save job state to disk."""
         try:
@@ -257,6 +339,10 @@ class DubbingProcessor:
             # Update job metadata with the fused result
             job.metadata["json_result"] = json_result
             self._save_job(job_id)
+
+            # Safety filter: remove any non-speech segments before TTS
+            json_result = self._filter_non_speech_segments(json_result)
+            job.metadata["json_result"] = json_result
 
             logger.info(f"Merged {len(reviewed_segments)} reviewed segments for processing")
             
@@ -738,6 +824,9 @@ class DubbingProcessor:
             
             logger.info(f"Simulated job: source_language={source_language}, target_language={target_language}")
             
+            # Filter out non-speech/paralinguistic segments before alignment
+            json_result = self._filter_non_speech_segments(json_result)
+            
             # Align timestamps using Modal
             self._update_job(job_id, message="Aligning timestamps...", progress=0.4)
             json_result = await self._align_timestamps(audio_path, json_result, source_language)
@@ -918,6 +1007,10 @@ class DubbingProcessor:
                 
                 json_result = gemini_future.result()
                 bgm_path, vocals_path = bgm_future.result()
+            
+            # Filter out any non-speech/paralinguistic segments before alignment
+            # MMS aligner crashes on non-language text (laughter markers, standalone fillers, etc.)
+            json_result = self._filter_non_speech_segments(json_result)
             
             self._update_job(job_id, progress=0.45)
             

@@ -43,7 +43,7 @@ This is the single most important rule in this entire prompt. Violating it cause
 ▸ NEVER output any English words, Latin characters, numerals (0-9), or ASCII characters in either field.
 ▸ ALL numbers must be written as spoken words in the target script.
 ▸ ALL English names, brand names, technical terms, and loanwords must be TRANSLITERATED into the target language script.
-▸ ALL fillers, hesitations, and paralinguistic elements must be written in the target language script.
+▸ If a speech segment naturally contains fillers ("um", "you know", "like") as part of a sentence, absorb them into the translated sentence text. Do NOT create separate standalone chunks for fillers.
 
 Examples for Hindi target:
   - "30,000" → "तीस हज़ार" or "थर्टी थाउज़ेंड" (based on how the speaker said it)
@@ -71,6 +71,47 @@ Examples for Tamil target:
   - "50,000" → "ஐம்பதாயிரம்"
 
 Apply the same principle for ALL 11 target languages. EVERY word must be in the target script. NO EXCEPTIONS.
+
+═══════════════════════════════════════════════════════
+CRITICAL: ZERO PARALINGUISTIC / NON-SPEECH CHUNKS
+═══════════════════════════════════════════════════════
+
+The downstream pipeline uses Meta MMS Audio Timestamper to force-align text with audio.
+MMS ONLY understands actual spoken language. It will FAIL COMPLETELY on:
+- Laughter markers: [laughter], [laughs], [chuckle], (हँसी), हाहाहा
+- Pure hesitation chunks: "um", "uh", "अम", "आह" (as standalone segments)
+- Sound effects: [music], [applause], [noise], [silence], [breathing]
+- Non-verbal sounds: [sigh], [cough], [sniff], [gasp]
+- Mood/emotion markers: [excited], [sad tone], [whispering]
+- Any text in brackets or parentheses describing sounds rather than speech
+
+RULES:
+
+1. NEVER create a segment for non-speech sounds (laughter, breathing, music, applause, etc.)
+   The pipeline will automatically preserve the original audio for any time gaps between your speech segments.
+
+2. NEVER create a standalone segment for just a filler word ("um", "uh", "toh", "मतलब").
+   If a filler appears mid-sentence, ABSORB it into the adjacent speech segment naturally.
+   Example: Speaker says "So um I think this phone is great"
+   ❌ Chunk 1: "अम" (standalone filler) + Chunk 2: "मुझे लगता है ये फ़ोन बढ़िया है"
+   ✅ Single chunk: "तो मुझे लगता है ये फ़ोन बढ़िया है" (filler absorbed or naturally adapted)
+
+3. EVERY segment you output MUST contain actual speakable language text that TTS can synthesize.
+   If a timeframe contains only non-speech (laughter, music, silence, breathing), simply SKIP it.
+   Do not create a segment for it. The pipeline will use the original audio for that gap.
+
+4. If laughter or a sound OVERLAPS with speech, transcribe ONLY the speech part.
+   Example: Speaker laughs while saying "this is so funny" → Output only: "ये बहुत मज़ेदार है"
+   Do NOT output: "(हँसते हुए) ये बहुत मज़ेदार है" or "हाहा ये बहुत मज़ेदार है"
+
+5. The `segments` array must contain ONLY language-dependent, TTS-synthesizable speech chunks.
+   Zero tolerance for any non-language content.
+
+WHY THIS MATTERS:
+- MMS Aligner crashes on non-language text → entire pipeline fails
+- TTS cannot synthesize laughter, breathing, or sound effects → garbage audio
+- The pipeline ALREADY preserves original audio for gaps → non-speech is handled automatically
+- Your job is ONLY to produce the speech segments that need to be dubbed
 
 ═══════════════════════════════════════════════════════
 UNIVERSAL INPUT LANGUAGE SUPPORT & TRANSLITERATION
