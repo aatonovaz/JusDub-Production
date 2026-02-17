@@ -12,8 +12,8 @@ const getAuthHeaders = async () => {
   };
 };
 
-// Backend URL remains the same for processing endpoints
-const API_BASE = 'http://localhost:8000/api';
+// Backend URL: use env var, or default to relative path /api (handled by Nginx in prod, Vite proxy in dev)
+const API_BASE = (import.meta.env.VITE_API_URL || '') + '/api';
 
 const safeFetch = async (url: string, options?: RequestInit) => {
   try {

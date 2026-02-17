@@ -72,7 +72,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // Existing services use import.meta.env.VITE_API_URL or similar.
       // Let's check api.ts usage or just use relative /api/auth/sync if proxied.
       // Or safer: use FULL URL from env.
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+      // Use relative path in production (empty VITE_API_URL), or full URL in dev
+      const API_URL = import.meta.env.VITE_API_URL || '';
 
       const response = await fetch(`${API_URL}/api/auth/sync`, {
         method: 'POST',
@@ -144,7 +145,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     if (!auth.currentUser) return;
     try {
       const token = await auth.currentUser.getIdToken();
-      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+      const API_URL = import.meta.env.VITE_API_URL || '';
       const res = await fetch(`${API_URL}/api/auth/accept-terms`, {
         method: 'POST',
         headers: {
