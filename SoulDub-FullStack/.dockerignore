@@ -1,4 +1,4 @@
-# Backend
+# Ignore Python caches
 backend/venv/
 backend/__pycache__/
 backend/*.pyc
@@ -6,19 +6,22 @@ backend/*.pyo
 backend/*.pyd
 backend/.Python
 backend/pip-log.txt
-backend/pip-delete-this-directory.txt
 backend/.env
 backend/uploads/*
 backend/outputs/*
 
-# Frontend
-frontend/node_modules/
-frontend/dist/
-frontend/build/
-frontend/.cache/
-frontend/.vite/
-frontend/.env
-frontend/.env.local
+# Ignore frontend node_modules (we install fresh in Docker)
+soul-ai-studio/node_modules/
+soul-ai-studio/dist/
+soul-ai-studio/.cache/
+soul-ai-studio/.vite/
+soul-ai-studio/.env
+soul-ai-studio/.env.local
+
+# Legacy dirs not needed
+backend-old/
+frontend/
+tests/
 
 # Git
 .git/
@@ -29,14 +32,17 @@ frontend/.env.local
 .idea/
 *.swp
 *.swo
+.gemini/
 
 # OS
 .DS_Store
 Thumbs.db
 
-# Documentation
-*.md
-!README.md
-
 # Docker
 docker-compose.override.yml
+
+# Audio test files
+*.wav
+
+# Logs
+*.log
