@@ -136,7 +136,7 @@ const Navbar = () => {
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       exit={{ opacity: 0, y: 10, scale: 0.95 }}
                       transition={{ duration: 0.15 }}
-                      className="absolute top-full right-0 mt-2 w-48 glass-strong rounded-xl py-2 shadow-xl border border-white/10"
+                      className="absolute top-full right-0 mt-2 w-48 bg-[hsl(var(--background))] backdrop-blur-3xl rounded-xl py-2 shadow-2xl border border-white/15"
                     >
                       {navLinks.map((link) => (
                         <Link
