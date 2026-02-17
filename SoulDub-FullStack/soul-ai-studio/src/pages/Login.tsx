@@ -58,11 +58,11 @@ const Login = () => {
             />
 
             {/* India Map Animation */}
-            <div className="relative z-20 w-full h-[200px] md:h-[350px] p-4 flex items-center justify-center">
+            <div className="relative z-20 w-full h-[280px] md:h-[350px] p-4 flex items-center justify-center">
               <img
                 src="/supawork-f1710cc8fcbb4357a7325285ac5007fb.gif"
                 alt="Digital Earth India Map Animation"
-                className="w-full h-full object-contain filter hover:scale-105 transition-transform duration-700"
+                className="w-full h-full object-contain rounded-2xl filter hover:scale-105 transition-transform duration-700"
               />
             </div>
 

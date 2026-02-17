@@ -146,17 +146,17 @@ const HeroSection = () => {
 
           {/* Right Column: Hero Image */}
           <motion.div
-            className="relative hidden lg:block justify-self-center -mt-12 xl:-mt-20"
+            className="relative justify-self-center -mt-4 lg:-mt-12 xl:-mt-20"
             initial={{ opacity: 0, x: 50, scale: 0.9 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
             transition={{ delay: 0.8, duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
           >
-            <div className="relative rounded-3xl overflow-hidden border border-white/10 shadow-2xl shadow-primary/20 w-full mx-auto">
+            <div className="relative rounded-2xl lg:rounded-3xl overflow-hidden border border-white/10 shadow-2xl shadow-primary/20 w-full mx-auto">
               <div className="absolute inset-0 bg-gradient-to-tr from-primary/20 to-transparent mix-blend-overlay z-10" />
               <img
                 src="/supawork-f1710cc8fcbb4357a7325285ac5007fb.gif"
                 alt="Digital Earth India Map Animation"
-                className="w-full h-96 object-cover hover:scale-105 transition-transform duration-700"
+                className="w-full h-48 sm:h-64 lg:h-96 object-cover rounded-2xl lg:rounded-3xl hover:scale-105 transition-transform duration-700"
               />
             </div>
             {/* Floating Elements */}
