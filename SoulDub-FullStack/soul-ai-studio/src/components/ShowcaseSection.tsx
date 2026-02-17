@@ -9,42 +9,54 @@ const samples = [
         file: "original.mp4",
         lang: "Telugu",
         accent: "original",
-        color: "from-blue-500 to-indigo-600"
+        color: "from-blue-500 to-indigo-600",
+        lipSynced: false,
+        badge: ""
+    },
+    {
+        title: "Hindi (Hyderabad)",
+        file: "Hyderabadi-Hindi.mp4",
+        lang: "Hindi",
+        accent: "Deccani • Lip-Synced",
+        color: "from-pink-500 to-rose-600",
+        lipSynced: true,
+        badge: "✨ Lip-Synced"
     },
     {
         title: "Hindi (Delhi)",
         file: "Delhi-Hindi.mp4",
         lang: "Hindi",
         accent: "North Indian",
-        color: "from-orange-500 to-red-600"
+        color: "from-orange-500 to-red-600",
+        lipSynced: false,
+        badge: ""
     },
     {
         title: "Tamil (Chennai)",
         file: "Chennai-Tamil.mp4",
         lang: "Tamil",
         accent: "South Indian",
-        color: "from-violet-500 to-purple-600"
+        color: "from-violet-500 to-purple-600",
+        lipSynced: false,
+        badge: ""
     },
     {
         title: "Malayalam (Thiruvananthapuram)",
         file: "Thiruvananthapuram-Malayalam.mp4",
         lang: "Malayalam",
         accent: "South Indian",
-        color: "from-emerald-500 to-teal-600"
+        color: "from-emerald-500 to-teal-600",
+        lipSynced: false,
+        badge: ""
     },
     {
         title: "Kannada (Bangalore)",
         file: "banglore-kannada.mp4",
         lang: "Kannada",
         accent: "South Indian",
-        color: "from-cyan-500 to-blue-600"
-    },
-    {
-        title: "Hindi (Hyderabad)",
-        file: "Hyderabadi-Hindi.mp4",
-        lang: "Hindi",
-        accent: "Deccani",
-        color: "from-pink-500 to-rose-600"
+        color: "from-cyan-500 to-blue-600",
+        lipSynced: false,
+        badge: ""
     }
 ];
 
@@ -116,13 +128,22 @@ const VideoCard = ({ sample, index, isInView }: { sample: any, index: number, is
 
     return (
         <motion.div
-            className="group relative rounded-2xl overflow-hidden bg-white/[0.02] border border-white/[0.08] hover:border-white/[0.15] shadow-2xl shadow-black/20"
+            className={`group relative rounded-2xl overflow-hidden bg-white/[0.02] border shadow-2xl shadow-black/20 ${sample.lipSynced ? "border-pink-500/40 ring-2 ring-pink-500/20" : "border-white/[0.08] hover:border-white/[0.15]"}`}
             initial={{ opacity: 0, y: 40 }}
             animate={isInView ? { opacity: 1, y: 0 } : {}}
             transition={{ delay: index * 0.1, duration: 0.6 }}
             onMouseEnter={() => setIsHovered(true)}
             onMouseLeave={() => setIsHovered(false)}
         >
+            {/* Lip-Synced Badge */}
+            {sample.lipSynced && (
+                <div className="absolute top-3 right-3 z-20">
+                    <div className="px-3 py-1 rounded-full text-[11px] font-bold tracking-wide bg-gradient-to-r from-pink-500 to-rose-500 text-white shadow-lg shadow-pink-500/30 animate-pulse">
+                        {sample.badge}
+                    </div>
+                </div>
+            )}
+
             {/* Aspect Ratio Container */}
             <div className="aspect-video relative bg-black">
                 <video
@@ -131,7 +152,7 @@ const VideoCard = ({ sample, index, isInView }: { sample: any, index: number, is
                     className="w-full h-full object-cover"
                     loop
                     playsInline
-                    poster="" // Could add poster images if available
+                    poster=""
                     onClick={togglePlay}
                     onEnded={() => setIsPlaying(false)}
                 />
