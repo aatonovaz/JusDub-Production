@@ -4,10 +4,9 @@ import { Upload, X, FileVideo, CloudUpload, AlertCircle } from "lucide-react";
 
 interface Props {
   onNext: (file: File | null) => void;
-  onSimulate: () => void;
 }
 
-const UploadStep = ({ onNext, onSimulate }: Props) => {
+const UploadStep = ({ onNext }: Props) => {
   const [file, setFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState("");
@@ -61,6 +60,12 @@ const UploadStep = ({ onNext, onSimulate }: Props) => {
           Upload Your Video
         </motion.h2>
         <p className="text-muted-foreground">Drag and drop or click to select a video file</p>
+
+        {/* Free Plan Warning */}
+        <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-yellow-500/10 border border-yellow-500/20 text-yellow-500/90 text-xs font-medium">
+          <AlertCircle className="w-3 h-3" />
+          <span>Free Plan Limit: 20s (Audio) / 5s (Lip-Sync) • Watermarked</span>
+        </div>
       </div>
 
       {/* Drop Zone */}
@@ -164,14 +169,6 @@ const UploadStep = ({ onNext, onSimulate }: Props) => {
           <span className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-700" />
           <Upload className="w-4 h-4" />
           Continue to Configuration
-        </motion.button>
-        <motion.button
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
-          onClick={onSimulate}
-          className="px-6 py-3.5 rounded-xl glass border border-border/50 text-muted-foreground hover:text-foreground hover:border-primary/30 transition-all text-sm font-medium"
-        >
-          Simulate (Debug)
         </motion.button>
       </div>
     </motion.div>

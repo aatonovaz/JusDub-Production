@@ -70,6 +70,13 @@ const ShowcaseSection = () => {
                     <p className="text-muted-foreground text-lg max-w-2xl mx-auto leading-relaxed">
                         Watch how our AI transforms content across different Indian dialects while preserving the original emotion.
                     </p>
+                    <p className="text-muted-foreground/60 text-xs mt-3">
+                        Video courtesy of{" "}
+                        <a href="https://www.youtube.com/@PrasadTechinTelugu" target="_blank" rel="noopener noreferrer" className="text-primary/70 hover:text-primary underline underline-offset-2 transition-colors">
+                            PrasadTechinTelugu
+                        </a>
+                        {" "}— Prasad Devarakonda. Used with permission for demonstration purposes only. All original video rights belong to the creator.
+                    </p>
                 </motion.div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">

@@ -1,11 +1,14 @@
-import { supabase } from '@/lib/supabase';
+import { auth, db } from '@/lib/firebase';
+import axios from 'axios';
+import { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, orderBy, where, serverTimestamp } from 'firebase/firestore';
 
 // Helper to get current session token for backend calls
 const getAuthHeaders = async () => {
-  const { data: { session } } = await supabase.auth.getSession();
+  const user = auth.currentUser;
+  const token = user ? await user.getIdToken() : null;
   return {
     'Content-Type': 'application/json',
-    ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
 };
 
@@ -32,166 +35,69 @@ const safeFetch = async (url: string, options?: RequestInit) => {
 };
 
 export const api = {
-  // Auth is now handled by Supabase directly in AuthContext
+  // Projects - Firestore DB
 
-  // Projects - Supabase DB
-  createProject: async (formData: FormData) => {
-    const { data: { user } } = await supabase.auth.getUser();
+  createProject: async (formData: FormData, onUploadProgress?: (progress: number) => void) => {
+    const user = auth.currentUser;
     if (!user) throw new Error('Not authenticated');
 
-    // Check credits
-    let { data: profile, error: profileError } = await supabase
-      .from('profiles')
-      .select('credits')
-      .eq('id', user.id)
-      .single();
-
-    // Handle missing profile (406/PGRST116)
-    if (profileError && (profileError.code === 'PGRST116' || profileError.message.includes('406'))) {
-      const { data: newProfile, error: createError } = await supabase
-        .from('profiles')
-        .insert({
-          id: user.id,
-          full_name: user.user_metadata.full_name || user.email?.split('@')[0] || 'User',
-          credits: 10, // Default starting credits
-          plan: 'Free'
-        })
-        .select('credits')
-        .single();
-
-      if (createError) {
-        console.error("Failed to create profile:", createError);
-        throw new Error('Failed to initialize user credits.');
-      }
-      profile = newProfile;
-    } else if (profileError) {
-      console.error("Profile fetch error:", profileError);
-      throw new Error('Failed to fetch user profile.');
-    }
-
-    if (!profile || profile.credits < 1) {
-      throw new Error('Insufficient credits. Please upgrade your plan.');
-    }
-
     // Get token for backend auth
-    const { data: { session } } = await supabase.auth.getSession();
-    const token = session?.access_token;
+    const token = await user.getIdToken();
 
     // Call backend to process file/create job state
-    const res = await safeFetch(`${API_BASE}/dub`, {
-      method: 'POST',
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }, // no Content-Type for FormData
-      body: formData,
-    });
+    // Use axios for upload with progress tracking
+    try {
+      const res = await axios.post(`${API_BASE}/dub`, formData, {
+        headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        onUploadProgress: (progressEvent) => {
+          if (progressEvent.total && onUploadProgress) {
+            const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+            onUploadProgress(percentCompleted);
+          }
+        }
+      });
 
-    // Sync to Supabase
-    // Map backend ID (UUID) to Supabase ID
-    const { error } = await supabase.from('projects').insert({
-      id: res.job_id,
-      user_id: user.id,
-      name: formData.get('name'),
-      status: 'processing', // or as returned
-      target_language: formData.get('target_language'),
-      dialect: formData.get('dialect'),
-      source_file_url: formData.get('name'), // Store original filename
-      original_file_name: formData.get('name'),
-      settings: {
-        bgmPreservation: formData.get('preserve_bgm'),
-        hitlMode: formData.get('hitl_mode'),
-        lipSync: formData.get('enable_lip_sync')
-      }
-    });
+      const responseData = res.data;
+      const jobId = responseData.job_id;
 
-    if (error) console.error("Supabase sync error:", error);
-
-    // Credit deduction now happens in backend after processing completes
-    // based on real processing time at $0.02/sec
-
-    return res;
+      // NOTE: Backend now handles Firestore project creation to avoid permission issues
+      // We just return the response
+      return responseData;
+    } catch (err: any) {
+      console.error("Upload error:", err);
+      throw new Error(err.response?.data?.detail || err.response?.data?.error || err.message || "Upload failed");
+    }
   },
 
   getProjects: async () => {
-    const { data, error } = await supabase
-      .from('projects')
-      .select('*')
-      .order('created_at', { ascending: false });
-
-    if (error) throw error;
-
-    // For completed projects missing URLs, try to sync from backend job status
-    const projects = await Promise.all(
-      data.map(async (p: any) => {
-        let videoUrl = p.target_file_url;
-        let audioUrl = p.results?.dubbed_audio_url;
-
-        // Self-heal: if completed but missing URLs, fetch from backend
-        if (p.status === 'completed' && (!videoUrl || !audioUrl)) {
-          try {
-            const jobStatus = await safeFetch(`${API_BASE}/job/${p.id}`, {
-              headers: await getAuthHeaders(),
-            });
-            if (jobStatus) {
-              if (!videoUrl && jobStatus.video_url) {
-                videoUrl = jobStatus.video_url;
-              }
-              if (!audioUrl && jobStatus.audio_url) {
-                audioUrl = jobStatus.audio_url;
-              }
-              // Sync back to Supabase for future loads
-              const syncUpdates: any = {};
-              if (jobStatus.video_url && !p.target_file_url) {
-                syncUpdates.target_file_url = jobStatus.video_url;
-              }
-              if (jobStatus.audio_url && !p.results?.dubbed_audio_url) {
-                syncUpdates.results = {
-                  ...(p.results || {}),
-                  dubbed_audio_url: jobStatus.audio_url,
-                };
-              }
-              if (Object.keys(syncUpdates).length > 0) {
-                await supabase.from('projects').update(syncUpdates).eq('id', p.id);
-                console.log(`Synced missing URLs for project ${p.id}`);
-              }
-            }
-          } catch (e) {
-            console.warn(`Could not sync URLs for project ${p.id}:`, e);
-          }
-        }
-
-        return {
-          _id: p.id,
-          name: p.name,
-          status: p.status,
-          createdAt: p.created_at,
-          targetLanguage: p.target_language,
-          dialect: p.dialect,
-          originalFileName: p.source_file_url?.split('/').pop() || p.name,
-          dubbedVideoUrl: videoUrl,
-          dubbedAudioUrl: audioUrl,
-          results: p.results || null,
-        };
-      })
-    );
-
-    return { projects };
+    // Use backend API (admin SDK) to avoid Firestore security rule issues
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`${API_BASE}/projects`, { headers });
+      if (!res.ok) throw new Error(`Failed to fetch projects (${res.status})`);
+      const data = await res.json();
+      return data;
+    } catch (e) {
+      console.error("Error fetching projects:", e);
+      return { projects: [] };
+    }
   },
 
   getProject: async (id: string) => {
-    // Try Supabase first
-    const { data, error } = await supabase
-      .from('projects')
-      .select('*')
-      .eq('id', id)
-      .single();
+    // Try Firestore first
+    const docRef = doc(db, 'projects', id);
+    const docSnap = await getDoc(docRef);
 
-    if (!error && data) {
+    if (docSnap.exists()) {
+      const data = docSnap.data();
+
       // Check backend status if still processing/pending
       if (data.status === 'processing' || data.status === 'pending') {
         try {
           // Fallback to safeFetch for backend status check
           const backendStatus = await safeFetch(`${API_BASE}/job/${id}`, { headers: await getAuthHeaders() });
           if (backendStatus.status !== data.status) {
-            await supabase.from('projects').update({ status: backendStatus.status }).eq('id', id);
+            await updateDoc(docRef, { status: backendStatus.status });
             data.status = backendStatus.status;
           }
         } catch (e) { /* ignore */ }
@@ -233,42 +139,16 @@ export const api = {
   },
 
   approveProject: async (id: string) => {
-    // Update Supabase status
-    await supabase.from('projects').update({ status: 'completed' }).eq('id', id);
-
-    // Update user stats
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      // Fetch current stats
-      const { data: profile } = await supabase.from('profiles').select('projects_completed').eq('id', user.id).single();
-
-      if (profile) {
-        await supabase.from('profiles').update({
-          projects_completed: (profile.projects_completed || 0) + 1,
-          // total_minutes_dubbed is updated by backend with real processing time
-        }).eq('id', user.id);
-      }
-    }
-
+    // Backend handles status updates via _save_job and failsafe sync
+    // No client-side Firestore writes needed (avoids permission issues)
     return { success: true };
   },
 
   deleteProject: async (id: string) => {
-    await supabase.from('projects').delete().eq('id', id);
-    // Increment projects_deleted counter in profile
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('projects_deleted')
-        .eq('id', user.id)
-        .single();
-      await supabase
-        .from('profiles')
-        .update({ projects_deleted: (profile?.projects_deleted || 0) + 1 })
-        .eq('id', user.id);
-    }
-    return { success: true };
+    return safeFetch(`${API_BASE}/projects/${id}`, {
+      method: 'DELETE',
+      headers: await getAuthHeaders(),
+    });
   },
 
   // HITL Translation Review
@@ -312,16 +192,20 @@ export const api = {
 
   // API Key Management
   getApiKey: async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    const token = session?.access_token;
-    if (!token) return null;
+    // Instead of calling backend /auth/api-key which queried Supabase,
+    // we can query Firestore directly or still call backend
+    // but backend now uses Firebase/Firestore too.
+    // Let's call backend to keep it consistent with "Generate API Key" flow
+    // and to avoid Client Side Logic duplication
+    // Actually Backend `get_api_key` endpoint is refactored to query Firestore
+
+    const headers = await getAuthHeaders();
+    if (!headers.Authorization) return null;
 
     try {
       const res = await safeFetch(`${API_BASE}/auth/api-key`, {
         method: "GET",
-        headers: {
-          "Authorization": `Bearer ${token}`
-        }
+        headers: headers
       });
       return res.api_key;
     } catch {
@@ -330,15 +214,12 @@ export const api = {
   },
 
   generateApiKey: async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    const token = session?.access_token;
-    if (!token) throw new Error("Not authenticated");
+    const headers = await getAuthHeaders();
+    if (!headers.Authorization) throw new Error("Not authenticated");
 
     const res = await safeFetch(`${API_BASE}/auth/generate-api-key`, {
       method: "POST",
-      headers: {
-        "Authorization": `Bearer ${token}`
-      }
+      headers: headers
     });
 
     return res.api_key;

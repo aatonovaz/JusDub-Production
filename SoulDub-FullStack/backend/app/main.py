@@ -1,6 +1,6 @@
 """FastAPI main application."""
 import logging
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
@@ -9,24 +9,11 @@ from app.config import settings
 from app.api import router
 
 # Setup logging
-log_format = '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 logging.basicConfig(
     level=logging.INFO,
-    format=log_format
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
-
-# Prevent duplicate startup messages (uvicorn.error has its own handler)
-logging.getLogger("uvicorn.error").propagate = False
-
-# Ensure access logs are visible with our format
-_access_logger = logging.getLogger("uvicorn.access")
-_access_logger.handlers = []
-_access_handler = logging.StreamHandler()
-_access_handler.setFormatter(logging.Formatter(log_format))
-_access_logger.addHandler(_access_handler)
-_access_logger.setLevel(logging.INFO)
-_access_logger.propagate = False
 
 # Create FastAPI app
 app = FastAPI(

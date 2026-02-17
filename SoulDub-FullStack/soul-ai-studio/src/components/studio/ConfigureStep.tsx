@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Globe, Mic, Music, Eye, Wand2, ArrowLeft, ArrowRight } from "lucide-react";
+import { Globe, Mic, Music, Eye, Wand2, ArrowLeft, ArrowRight, Zap } from "lucide-react";
+import { useAuth } from "../../contexts/AuthContext";
 
 const languages = [
   "Hindi", "Telugu", "Tamil", "Bengali", "Marathi",
@@ -35,11 +36,16 @@ interface Props {
 }
 
 const ConfigureStep = ({ onNext, onBack }: Props) => {
+  const { user } = useAuth();
   const [language, setLanguage] = useState("Hindi");
   const [dialect, setDialect] = useState("Formal");
   const [bgmPreservation, setBgmPreservation] = useState(true);
   const [hitlMode, setHitlMode] = useState(true);
   const [lipSync, setLipSync] = useState(false);
+
+  const credits = user?.credits || 0;
+  const maxAudio = credits; // 1 credit = 1 second
+  const maxLipSync = credits / 4; // 1 credit = 0.25 seconds
 
   const toggleCards = [
     {
@@ -64,7 +70,7 @@ const ConfigureStep = ({ onNext, onBack }: Props) => {
       id: "lip",
       icon: Mic,
       title: "Apply Lip-Sync",
-      desc: "Match lip movements to audio (Slower processing)",
+      desc: `Match lip movements • 4 cr/sec • Max ${maxLipSync.toFixed(1)}s. ⚠️ Multi-speaker lip-sync is experimental — may produce inconsistent results or skip if multiple faces detected.`,
       enabled: lipSync,
       toggle: () => setLipSync(!lipSync),
       color: "primary",
@@ -177,6 +183,34 @@ const ConfigureStep = ({ onNext, onBack }: Props) => {
         ))}
       </div>
 
+      {/* Credit Info Banner */}
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.3 }}
+        className="mb-6 p-4 rounded-2xl glass border border-primary/30 bg-primary/5"
+      >
+        <div className="flex items-start gap-3">
+          <Zap className="w-5 h-5 text-primary mt-0.5 shrink-0" />
+          <div className="text-xs space-y-1.5">
+            <p className="font-semibold text-sm text-foreground">
+              You have <span className="text-primary">{credits} credits</span> remaining
+            </p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+              <span>🎧 Audio-only: <strong className="text-foreground">{maxAudio}s</strong> max (1 cr/sec)</span>
+              <span>👄 Lip-sync: <strong className="text-foreground">{maxLipSync.toFixed(1)}s</strong> max (4 cr/sec)</span>
+            </div>
+            <p className="text-muted-foreground">
+              {lipSync
+                ? `Your video will be trimmed to the first ${maxLipSync.toFixed(1)} seconds for lip-sync processing.`
+                : `Your video will be trimmed to the first ${maxAudio} seconds for audio dubbing.`
+              }
+              {" "}Free tier includes a watermark.
+            </p>
+          </div>
+        </div>
+      </motion.div>
+
       {/* Actions */}
       <div className="flex gap-4">
         <motion.button
@@ -191,10 +225,15 @@ const ConfigureStep = ({ onNext, onBack }: Props) => {
           whileHover={{ scale: 1.02, y: -2 }}
           whileTap={{ scale: 0.98 }}
           onClick={() => onNext({ language, dialect, bgmPreservation, hitlMode, lipSync })}
-          className="flex-1 py-3.5 rounded-xl btn-gradient text-white font-semibold flex items-center justify-center gap-2 relative overflow-hidden group"
+          disabled={credits <= 0}
+          className={`flex-1 py-3.5 rounded-xl font-semibold flex items-center justify-center gap-2 relative overflow-hidden group
+            ${credits <= 0
+              ? "bg-muted text-muted-foreground cursor-not-allowed"
+              : "btn-gradient text-white"
+            }`}
         >
           <span className="absolute inset-0 bg-gradient-to-r from-transparent via-white/10 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-700" />
-          Begin Transformation <ArrowRight className="w-4 h-4" />
+          {credits <= 0 ? "No Credits — Upgrade" : "Begin Transformation"} <ArrowRight className="w-4 h-4" />
         </motion.button>
       </div>
     </motion.div>

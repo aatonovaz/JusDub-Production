@@ -27,5 +27,7 @@ python-jose[cryptography]>=3.3.0
 passlib[bcrypt]>=1.7.4
 python-dotenv>=1.0.0
 
-# Supabase
-supabase>=2.3.0
+# Firebase & GCP
+firebase-admin>=6.2.0
+google-cloud-firestore>=2.11.0
+google-cloud-storage>=2.10.0

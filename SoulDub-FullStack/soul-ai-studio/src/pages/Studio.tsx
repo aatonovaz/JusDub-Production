@@ -25,6 +25,8 @@ const Studio = () => {
   const [projectId, setProjectId] = useState<string>("");
   const [results, setResults] = useState<any>(null);
   const [reviewCompleted, setReviewCompleted] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   // Handle ?project= query parameter — load existing project directly into Results
   useEffect(() => {
@@ -78,13 +80,12 @@ const Studio = () => {
     setCurrentStep(1);
   };
 
-  const handleSimulate = () => {
-    // Go to configure without file for simulation mode
-    setCurrentStep(1);
-  };
+
 
   const handleConfigNext = async (cfg: any) => {
     setConfig(cfg);
+    setUploadProgress(0);
+    setUploadError(null);
     setCurrentStep(2);
 
     // Create project in backend
@@ -99,11 +100,14 @@ const Studio = () => {
         formData.append('hitl_mode', String(cfg.hitlMode)); // Backend expects 'hitl_mode'
         formData.append('enable_lip_sync', String(cfg.lipSync)); // Backend expects 'enable_lip_sync'
 
-        const data = await api.createProject(formData);
+        const data = await api.createProject(formData, (progress) => {
+          setUploadProgress(progress);
+        });
         // FIXED: Use job_id from new API response
         setProjectId(data.job_id);
-      } catch (err) {
+      } catch (err: any) {
         console.error('Project creation error:', err);
+        setUploadError(err.message || "Failed to create project");
       }
     }
   };
@@ -194,7 +198,7 @@ const Studio = () => {
             </Link>
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Zap className="w-4 h-4 text-primary" />
-              {user ? `${user.credits} min remaining` : "Guest Mode"}
+              {user ? `${user.credits} credits (${user.credits}s audio • ${(user.credits / 4).toFixed(1)}s lip-sync)` : "Guest Mode"}
             </div>
           </div>
 
@@ -232,13 +236,20 @@ const Studio = () => {
           {/* Step Content */}
           <AnimatePresence mode="wait">
             {currentStep === 0 && (
-              <UploadStep key="upload" onNext={handleUploadNext} onSimulate={handleSimulate} />
+              <UploadStep key="upload" onNext={handleUploadNext} />
             )}
             {currentStep === 1 && (
               <ConfigureStep key="configure" onNext={handleConfigNext} onBack={() => setCurrentStep(0)} />
             )}
             {currentStep === 2 && (
-              <ProcessingStep key="processing" projectId={projectId} onComplete={handleProcessingComplete} />
+              <ProcessingStep
+                key="processing"
+                projectId={projectId}
+                uploadProgress={uploadProgress}
+                error={uploadError}
+                onComplete={handleProcessingComplete}
+                onRetry={handleReset}
+              />
             )}
             {currentStep === 3 && (
               <ReviewStep

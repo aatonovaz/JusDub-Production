@@ -6,6 +6,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import ProtectedRoute from "@/components/ProtectedRoute";
+import ConsentModal from "@/components/ConsentModal";
 import { AnimatePresence } from "framer-motion";
 import Index from "./pages/Index";
 import NotFound from "./pages/NotFound";
@@ -34,8 +35,59 @@ import SocialMedia from "./pages/SocialMedia";
 import Streaming from "./pages/Streaming";
 import Podcasts from "./pages/Podcasts";
 import Marketing from "./pages/Marketing";
+import Waitlist from "./pages/Waitlist";
 
 const queryClient = new QueryClient();
+
+import { useAuth } from "@/contexts/AuthContext";
+
+// Separated so useAuth can be called inside AuthProvider
+const AppContent = () => {
+  const { needsConsent, acceptTerms, user } = useAuth();
+  return (
+    <>
+      {needsConsent && (
+        <ConsentModal onAccept={acceptTerms} userName={user?.name} />
+      )}
+      <AnimatePresence mode="wait">
+        <Routes>
+          <Route path="/" element={<Index />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/signup" element={<Signup />} />
+          <Route path="/studio" element={<ProtectedRoute><Studio /></ProtectedRoute>} />
+          <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+          <Route path="/billing" element={<ProtectedRoute><Billing /></ProtectedRoute>} />
+          <Route path="/pricing" element={<Pricing />} />
+          <Route path="/waitlist" element={<Waitlist />} />
+          <Route path="/demo" element={<Demo />} />
+          <Route path="/docs" element={<Docs />} />
+          <Route path="/privacy" element={<Privacy />} />
+          <Route path="/terms" element={<Terms />} />
+          <Route path="/product" element={<Product />} />
+          <Route path="/resources" element={<Resources />} />
+          <Route path="/blog" element={<Blog />} />
+          <Route path="/support" element={<Support />} />
+          <Route path="/status" element={<Status />} />
+          <Route path="/company" element={<Company />} />
+          <Route path="/about" element={<About />} />
+          <Route path="/contact" element={<Contact />} />
+          <Route path="/team" element={<Team />} />
+
+          {/* Use Cases Routes */}
+          <Route path="/film-tv" element={<FilmTV />} />
+          <Route path="/e-learning" element={<ELearning />} />
+          <Route path="/social-media" element={<SocialMedia />} />
+          <Route path="/streaming" element={<Streaming />} />
+          <Route path="/podcasts" element={<Podcasts />} />
+          <Route path="/marketing" element={<Marketing />} />
+
+          {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </AnimatePresence>
+    </>
+  );
+};
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
@@ -45,41 +97,7 @@ const App = () => (
       <BrowserRouter>
         <ThemeProvider defaultTheme="dark" storageKey="vite-ui-theme">
           <AuthProvider>
-            <AnimatePresence mode="wait">
-              <Routes>
-                <Route path="/" element={<Index />} />
-                <Route path="/login" element={<Login />} />
-                <Route path="/signup" element={<Signup />} />
-                <Route path="/studio" element={<ProtectedRoute><Studio /></ProtectedRoute>} />
-                <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-                <Route path="/billing" element={<ProtectedRoute><Billing /></ProtectedRoute>} />
-                <Route path="/pricing" element={<Pricing />} />
-                <Route path="/demo" element={<Demo />} />
-                <Route path="/docs" element={<Docs />} />
-                <Route path="/privacy" element={<Privacy />} />
-                <Route path="/terms" element={<Terms />} />
-                <Route path="/product" element={<Product />} />
-                <Route path="/resources" element={<Resources />} />
-                <Route path="/blog" element={<Blog />} />
-                <Route path="/support" element={<Support />} />
-                <Route path="/status" element={<Status />} />
-                <Route path="/company" element={<Company />} />
-                <Route path="/about" element={<About />} />
-                <Route path="/contact" element={<Contact />} />
-                <Route path="/team" element={<Team />} />
-
-                {/* Use Cases Routes */}
-                <Route path="/film-tv" element={<FilmTV />} />
-                <Route path="/e-learning" element={<ELearning />} />
-                <Route path="/social-media" element={<SocialMedia />} />
-                <Route path="/streaming" element={<Streaming />} />
-                <Route path="/podcasts" element={<Podcasts />} />
-                <Route path="/marketing" element={<Marketing />} />
-
-                {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-                <Route path="*" element={<NotFound />} />
-              </Routes>
-            </AnimatePresence>
+            <AppContent />
           </AuthProvider>
         </ThemeProvider>
       </BrowserRouter>
@@ -88,3 +106,4 @@ const App = () => (
 );
 
 export default App;
+

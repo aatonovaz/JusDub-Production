@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { supabase } from '@/lib/supabase';
-import { User as SupabaseUser } from '@supabase/supabase-js';
+import { auth, db, googleProvider } from '@/lib/firebase';
+import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
+import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 
 interface User {
   id: string;
@@ -12,15 +13,17 @@ interface User {
   totalMinutesDubbed?: number;
   projectsCompleted?: number;
   projectsDeleted?: number;
+  termsAcceptedAt?: string;
 }
 
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  register: (name: string, email: string, password: string) => Promise<void>;
+  needsConsent: boolean;
+  loginWithGoogle: () => Promise<void>;
   logout: () => void;
   refreshUser: () => Promise<void>;
+  acceptTerms: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -30,150 +33,136 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Check active session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
-        fetchProfile(session.user);
-      } else {
-        setLoading(false);
-      }
+    console.log("AuthContext: Firebase Config Check:", {
+      apiKey: !!import.meta.env.VITE_FIREBASE_API_KEY,
+      projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+      authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN
     });
 
-    // Listen for changes
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) {
-        fetchProfile(session.user);
+    console.log("AuthContext: Setting up onAuthStateChanged listener");
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      console.log("AuthContext: auth state changed", currentUser ? `Logged in: ${currentUser.uid}` : "Logged out");
+      if (currentUser) {
+        // Set a safety timeout for the profile fetch
+        const timeout = setTimeout(() => {
+          if (loading) {
+            console.warn("AuthContext: Profile fetch timed out (5s). Setting loading to false to unblock UI.");
+            setLoading(false);
+          }
+        }, 5000);
+
+        await fetchProfile(currentUser);
+        clearTimeout(timeout);
       } else {
+        console.log("AuthContext: No current user");
         setUser(null);
         setLoading(false);
       }
     });
 
-    return () => subscription.unsubscribe();
+    return () => unsubscribe();
   }, []);
 
-  const fetchProfile = async (authUser: SupabaseUser) => {
+  const fetchProfile = async (authUser: FirebaseUser) => {
+    console.log("AuthContext: Fetching profile via Backend Sync API for", authUser.uid);
     try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', authUser.id)
-        .single();
+      const token = await authUser.getIdToken();
+      // Using configured backend URL or relative path if proxied
+      // Assuming Vite proxy or same origin for now? 
+      // Existing services use import.meta.env.VITE_API_URL or similar.
+      // Let's check api.ts usage or just use relative /api/auth/sync if proxied.
+      // Or safer: use FULL URL from env.
+      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
-      if (error && error.code !== 'PGRST116') {
-        throw error;
-      }
-
-      if (data) {
-        setUser({
-          id: authUser.id,
-          name: data.full_name || authUser.email?.split('@')[0] || 'User',
-          email: authUser.email || '',
-          plan: data.plan || 'Free',
-          credits: data.credits || 0,
-          avatar: data.avatar_url || '',
-          totalMinutesDubbed: data.total_minutes_dubbed || 0,
-          projectsCompleted: data.projects_completed || 0,
-          projectsDeleted: data.projects_deleted || 0,
-        });
-      } else {
-        // Create profile in DB if missing
-        const newProfile = await createProfile(authUser);
-        if (newProfile) {
-          setUser(newProfile);
-        } else {
-          // Memory fallback
-          setUser({
-            id: authUser.id,
-            name: authUser.user_metadata.full_name || authUser.email?.split('@')[0] || 'User',
-            email: authUser.email || '',
-            plan: 'Free',
-            credits: 10,
-            avatar: '',
-          });
+      const response = await fetch(`${API_URL}/api/auth/sync`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
         }
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Sync failed: ${response.status} ${errorText}`);
       }
-    } catch (error) {
-      console.error('Error fetching profile:', error);
+
+      const userData = await response.json();
+      console.log("AuthContext: Profile synced successfully", userData);
+
+      setUser({
+        id: userData.id,
+        name: userData.name,
+        email: userData.email,
+        plan: userData.plan,
+        credits: userData.credits,
+        avatar: userData.avatar,
+        totalMinutesDubbed: userData.totalMinutesDubbed,
+        projectsCompleted: userData.projectsCompleted,
+        projectsDeleted: userData.projectsDeleted,
+        termsAcceptedAt: userData.termsAcceptedAt || null,
+      });
+
+    } catch (error: any) {
+      console.error('AuthContext: Error syncing profile:', error);
+      // Strict No-Fallback: Sign out if sync fails
+      await signOut(auth);
+      setLoading(false);
+      throw error;
     } finally {
+      console.log("AuthContext: fetchProfile finished, setting loading to false");
       setLoading(false);
     }
   };
 
-  const createProfile = async (authUser: SupabaseUser) => {
+  // createProfile is no longer needed on client side as backend handles it
+  // keeping it just in case or removing it? Removing it to be clean.
+
+  const loginWithGoogle = async () => {
     try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .insert({
-          id: authUser.id,
-          full_name: authUser.user_metadata.full_name || authUser.email?.split('@')[0] || 'User',
-          email: authUser.email,
-          avatar_url: authUser.user_metadata.avatar_url,
-          credits: 10,
-          plan: 'Free'
-        })
-        .select()
-        .single();
-
-      if (data) {
-        return {
-          id: authUser.id,
-          name: data.full_name,
-          email: authUser.email || '',
-          plan: data.plan,
-          credits: data.credits,
-          avatar: data.avatar_url,
-          totalMinutesDubbed: 0,
-          projectsCompleted: 0
-        };
-      }
-    } catch (e) {
-      console.error("Error creating profile:", e);
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      console.error("Google Sign-In Error:", error);
+      throw error;
     }
-    return null;
-  };
-
-  const login = async (email: string, password: string) => {
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    });
-    if (error) throw error;
-    // Immediately fetch profile so user state is set before navigation
-    if (data.user) {
-      await fetchProfile(data.user);
-    }
-  };
-
-  const register = async (name: string, email: string, password: string) => {
-    const { error } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: {
-          full_name: name,
-        },
-      },
-    });
-    if (error) throw error;
   };
 
   const logout = async () => {
-    await supabase.auth.signOut();
+    await signOut(auth);
     setUser(null);
   };
 
   const refreshUser = async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user) {
-      await fetchProfile(session.user);
+    if (auth.currentUser) {
+      await fetchProfile(auth.currentUser);
+    }
+  };
+
+  const needsConsent = !!user && !user.termsAcceptedAt;
+
+  const acceptTerms = async () => {
+    if (!auth.currentUser) return;
+    try {
+      const token = await auth.currentUser.getIdToken();
+      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+      const res = await fetch(`${API_URL}/api/auth/accept-terms`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${token}`,
+          'Content-Type': 'application/json'
+        }
+      });
+      if (!res.ok) throw new Error('Failed to accept terms');
+      // Update local user state
+      setUser(prev => prev ? { ...prev, termsAcceptedAt: new Date().toISOString() } : null);
+    } catch (error) {
+      console.error('Failed to record terms acceptance:', error);
+      throw error;
     }
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, needsConsent, loginWithGoogle, logout, refreshUser, acceptTerms }}>
       {children}
     </AuthContext.Provider>
   );

@@ -85,36 +85,12 @@ const Dashboard = () => {
       if (data && Array.isArray(data.projects) && data.projects.length > 0) {
         setProjects(data.projects);
       } else {
-        // Add a demo project if empty
-        const demoProject: Project = {
-          _id: "demo-project",
-          name: "Welcome to SoulDub (Demo)",
-          targetLanguage: "Spanish",
-          status: "completed",
-          createdAt: new Date().toISOString(),
-          originalFileName: "introduction.mp4",
-          dubbedVideoUrl: "https://www.w3schools.com/html/mov_bbb.mp4",
-          dubbedAudioUrl: "https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3",
-          results: {
-            processing_cost_usd: 0.00,
-            processing_time_seconds: 45
-          }
-        };
-        setProjects([demoProject]);
       }
     } catch (err) {
       console.error(err);
-      // Even on error, show demo
-      const demoProject: Project = {
-        _id: "demo-error",
-        name: "Welcome to SoulDub (Demo)",
-        targetLanguage: "French",
-        status: "completed",
-        createdAt: new Date().toISOString(),
-        originalFileName: "introduction.mp4"
-      };
-      setProjects([demoProject]);
+      setProjects([]);
     }
+
     setLoading(false);
   };
 
@@ -219,7 +195,7 @@ const Dashboard = () => {
             {[
               { icon: Clock, label: "Time Used", value: user.totalMinutesDubbed || 0, suffix: " min", color: "primary" },
               { icon: CreditCard, label: "Processing Cost", value: (user.totalMinutesDubbed || 0) * 0.50, prefix: "$", suffix: "", color: "primary" },
-              { icon: Zap, label: "Credits Remaining", value: user.credits, prefix: "$", suffix: "", color: "accent" },
+              { icon: Zap, label: "Credits Remaining", value: user.credits, prefix: "", suffix: " cr", color: "accent" },
               { icon: FolderOpen, label: "Projects Completed", value: user.projectsCompleted || 0, suffix: "", color: "primary" },
               { icon: Trash2, label: "Projects Deleted", value: user.projectsDeleted || 0, suffix: "", color: "red" },
             ].map((stat, i) => (
@@ -421,39 +397,6 @@ const Dashboard = () => {
                                           </span>
                                         )}
 
-                                        {/* Download Audio */}
-                                        {project.dubbedAudioUrl ? (
-                                          <button
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              handleDownload(project.dubbedAudioUrl!, `dubbed_${project.name}.wav`, `${project._id}-audio`);
-                                            }}
-                                            disabled={downloadingId === `${project._id}-audio`}
-                                            className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass border border-accent/40 text-accent text-sm font-medium hover:bg-accent/5 transition-colors disabled:opacity-70"
-                                          >
-                                            {downloadingId === `${project._id}-audio` ? (
-                                              <Loader2 className="w-4 h-4 animate-spin" />
-                                            ) : (
-                                              <Volume2 className="w-4 h-4" />
-                                            )}
-                                            {downloadingId === `${project._id}-audio` ? 'Downloading...' : 'Download Audio'}
-                                          </button>
-                                        ) : (
-                                          <span className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-muted text-muted-foreground text-sm">
-                                            <Volume2 className="w-4 h-4" />
-                                            Audio unavailable
-                                          </span>
-                                        )}
-
-                                        {/* Download Scores JSON */}
-                                        <button
-                                          onClick={(e) => { e.stopPropagation(); handleDownloadScores(); }}
-                                          className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass border border-border/40 text-foreground text-sm font-medium hover:bg-muted/10 transition-colors"
-                                        >
-                                          <FileJson className="w-4 h-4" />
-                                          Download Scores
-                                        </button>
-
                                         {/* View in Studio */}
                                         <Link
                                           to={`/studio?project=${project._id}`}
@@ -573,7 +516,7 @@ const Dashboard = () => {
                 <div className="rounded-xl glass border border-primary/30 p-4 flex items-center justify-between">
                   <div>
                     <p className="font-medium">{getPlanName(user.plan)} Plan</p>
-                    <p className="text-xs text-muted-foreground">{user.credits} minutes remaining</p>
+                    <p className="text-xs text-muted-foreground">{user.credits} credits remaining (1cr = 1s audio, 4cr = 1s lip-sync)</p>
                   </div>
                   <Link to="/pricing">
                     <motion.button

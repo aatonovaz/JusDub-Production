@@ -1,65 +1,112 @@
 """Auth routes."""
 from fastapi import APIRouter, HTTPException, Depends, Header
 from app.config import settings
-from supabase import create_client, Client
+from firebase_admin import auth, firestore
+from app.services.firebase import get_firestore_client
 import secrets
 import logging
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-# Initialize Supabase client
-# We use the service role key for admin operations (updating profiles)
-# But here we should ideally use the user's token. 
-# However, to update the api_key column securely, we might need service role if RLS blocks it.
-# Let's try to stick to standard flow: User calls this, we verify their token, then we update their profile.
-supabase: Client = create_client(settings.supabase_url, settings.supabase_service_role_key or settings.supabase_anon_key)
+db = get_firestore_client()
 
 async def get_current_user(authorization: str = Header(..., alias="Authorization")):
-    """Verify Supabase JWT and return user."""
+    """Verify Firebase ID Token and return user dict."""
     if not authorization.startswith("Bearer "):
         raise HTTPException(401, "Invalid token format")
     
     token = authorization.split(" ")[1]
     
     try:
-        user = supabase.auth.get_user(token)
-        if not user:
-             raise HTTPException(401, "Invalid token")
-        return user.user
+        # Verify the ID token
+        decoded_token = auth.verify_id_token(token)
+        uid = decoded_token['uid']
+        return decoded_token # Return the whole token payload
     except Exception as e:
         logger.error(f"Auth failed: {e}")
         raise HTTPException(401, "Authentication failed")
 
+@router.post("/sync")
+async def sync_user(user = Depends(get_current_user)):
+    """
+    Sync user profile from Firebase Auth to Firestore.
+    Creates profile if not exists. Returns profile data.
+    Bypasses client-side Firestore rules by using Admin SDK.
+    """
+    try:
+        uid = user['uid']
+        logger.info(f"Syncing user profile for {uid}...")
+        
+        user_ref = db.collection('users').document(uid)
+        doc = user_ref.get()
+        
+        if doc.exists:
+            logger.info(f"User {uid} found in Firestore.")
+            user_data = doc.to_dict()
+        else:
+            logger.info(f"User {uid} not found. Creating new profile...")
+            user_data = {
+                'id': uid,
+                'full_name': user.get('name') or user.get('email', '').split('@')[0] or 'User',
+                'email': user.get('email'),
+                'avatar_url': user.get('picture'),
+                'credits': 20,
+                'plan': 'Free',
+                'created_at': firestore.SERVER_TIMESTAMP,
+                'total_minutes_dubbed': 0,
+                'projects_completed': 0
+            }
+            user_ref.set(user_data)
+            logger.info(f"User {uid} created successfully.")
+            
+        # Return serializable data (handle timestamps if needed, but JSON response usually handles basic types)
+        # We might need to convert SERVER_TIMESTAMP if we returned it, but 'user_data' from .to_dict() has real timestamps.
+        # However, for the *just created* dict, 'created_at' is a Sentinel. 
+        # So we should probably re-fetch or just return what we have (sanitized).
+        
+        # Determine fallback values if keys missing
+        details = {
+            'id': uid,
+            'name': user_data.get('full_name', 'User'),
+            'email': user_data.get('email', ''),
+            'plan': user_data.get('plan', 'Free'),
+            'credits': user_data.get('credits', 0),
+            'avatar': user_data.get('avatar_url', ''),
+            'totalMinutesDubbed': user_data.get('total_minutes_dubbed', 0),
+            'projectsCompleted': user_data.get('projects_completed', 0),
+            'projectsDeleted': user_data.get('projects_deleted', 0),
+            'termsAcceptedAt': user_data.get('terms_accepted_at', None),
+        }
+        return details
+
+    except Exception as e:
+        logger.error(f"Sync user failed: {e}", exc_info=True)
+        raise HTTPException(500, f"Failed to sync user: {str(e)}")
+
+
 @router.post("/generate-api-key")
 async def generate_api_key(user = Depends(get_current_user)):
-    """Generate a new API key for the user."""
+    """Generate a new API key for the user (stored in Firestore)."""
     try:
-        logger.info(f"Generating API key for user {user.id}...")
+        uid = user['uid']
+        logger.info(f"Generating API key for user {uid}...")
         
         # Generate format: sk_live_...
         new_key = f"sk_live_{secrets.token_urlsafe(24)}"
         logger.info(f"Generated key string (length: {len(new_key)})")
         
-        # Update profile
-        logger.info("Attempting to update profile...")
-        response = supabase.table("profiles").update({"api_key": new_key}).eq("id", user.id).execute()
-        logger.info(f"Update response: {response}")
+        # Update user document in Firestore 'users' collection
+        user_ref = db.collection('users').document(uid)
         
-        # Check for error in data (supabase-py might return data as None on error, or raise exception)
-        # If response.data is empty list, it means no row was updated (maybe ID mismatch?)
-        if not response.data:
-            logger.error(f"No data returned from update. User ID used: {user.id}")
-            # Ensure the user exists in profiles
-            check = supabase.table("profiles").select("id").eq("id", user.id).execute()
-            logger.info(f"Profile check: {check.data}")
-            if not check.data:
-                 logger.error("User profile does not exist!")
-                 raise HTTPException(404, "User profile not found")
+        # Set with merge=True to create if not exists or update
+        user_ref.set({
+            'api_key': new_key,
+            'email': user.get('email'),
+            'updated_at': firestore.SERVER_TIMESTAMP
+        }, merge=True)
             
-            raise HTTPException(500, "Failed to update API key (no rows updated)")
-            
-        logger.info(f"Success! API key updated.")
+        logger.info(f"Success! API key updated for {uid}.")
         return {"api_key": new_key}
         
     except Exception as e:
@@ -70,12 +117,15 @@ async def generate_api_key(user = Depends(get_current_user)):
 async def get_api_key(user = Depends(get_current_user)):
     """Get the current API key (masked)."""
     try:
-        data = supabase.table("profiles").select("api_key").eq("id", user.id).execute()
+        uid = user['uid']
+        doc = db.collection('users').document(uid).get()
         
-        if not data.data:
+        if not doc.exists:
             return {"api_key": None}
             
-        key = data.data[0].get("api_key")
+        data = doc.to_dict()
+        key = data.get("api_key")
+        
         if not key:
             return {"api_key": None}
             
@@ -86,3 +136,24 @@ async def get_api_key(user = Depends(get_current_user)):
     except Exception as e:
         logger.error(f"Get API key error: {e}")
         raise HTTPException(500, str(e))
+
+
+@router.post("/accept-terms")
+async def accept_terms(user = Depends(get_current_user)):
+    """Record that user accepted Terms, Privacy Policy, and Data Collection consent."""
+    try:
+        uid = user['uid']
+        from datetime import datetime
+        now = datetime.utcnow().isoformat()
+        
+        user_ref = db.collection('users').document(uid)
+        user_ref.set({
+            'terms_accepted_at': now,
+            'consent_version': '2026-02-17',
+        }, merge=True)
+        
+        logger.info(f"Terms accepted by user {uid} at {now}")
+        return {"success": True, "termsAcceptedAt": now}
+    except Exception as e:
+        logger.error(f"Accept terms error: {e}", exc_info=True)
+        raise HTTPException(500, f"Failed to record consent: {str(e)}")

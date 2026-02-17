@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     """Application settings."""
     
     # Common
-    project_name: str = "SoulDub"
+    project_name: str = "JusDub"
     environment: str = "development"
     log_level: str = "info"
     
@@ -19,11 +19,10 @@ class Settings(BaseSettings):
     modal_token_id: str = ""
     modal_token_secret: str = ""
     
-    # Supabase
-    supabase_url: str = ""
-    supabase_anon_key: str = ""
-    supabase_service_role_key: str = ""
-    supabase_db_password: str = ""
+    # GCP / Firebase
+    # GCP / Firebase
+    google_cloud_project: str = "bubbly-lore-480912-s0"
+    firebase_storage_bucket: str = "bubbly-lore-480912-s0-jusdub-storage"  # Validated via list_buckets
     
     # Server
     host: str = "0.0.0.0"
@@ -31,7 +30,7 @@ class Settings(BaseSettings):
     reload: bool = True
     
     # CORS - will be parsed from comma-separated string
-    allowed_origins: str = "http://localhost:3000,http://localhost:5173"
+    allowed_origins: str = "http://localhost:3000,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:8080,http://127.0.0.1:8080,http://127.0.0.1:3000,http://127.0.0.1:5173,http://127.0.0.1:5174,http://127.0.0.1:5175"
     
     # Razorpay
     razorpay_key_id: str = ""
@@ -41,6 +40,7 @@ class Settings(BaseSettings):
     max_upload_size: int = 500_000_000  # 500MB
     upload_dir: str = "./uploads"
     output_dir: str = "./outputs"
+    temp_dir: str = "./temp"
     
     # TTS Processing Optimization
     tts_max_workers: int = 20  # Concurrent TTS workers (Modal can handle 100)

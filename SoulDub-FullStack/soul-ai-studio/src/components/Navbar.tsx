@@ -1,16 +1,29 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronDown, ArrowRight, LogOut } from "lucide-react";
+import { ChevronDown, ArrowRight, LogOut, Home } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
-import { ModeToggle } from "@/components/ModeToggle";
 
-// Navigation links (Studio removed - handled by CTA button)
+// Navigation links ordered by priority
 const baseLinks = [
-  { label: "Demo", href: "/demo" },
+  { label: "Home", href: "/" },
+  { label: "Studio", href: "/studio" },
+];
+
+const authLinks = [
+  { label: "Dashboard", href: "/dashboard" },
+];
+
+const sharedLinks = [
   { label: "Pricing", href: "/pricing" },
-  { label: "Docs", href: "/docs" },
-  { label: "Our Team", href: "/team" },
+];
+
+const authLinks2 = [
+  { label: "Billing", href: "/billing" },
+];
+
+const tailLinks = [
+  { label: "Demo", href: "/demo" },
 ];
 
 const Navbar = () => {
@@ -21,10 +34,10 @@ const Navbar = () => {
   const location = useLocation();
   const navigate = useNavigate();
 
-  // Build nav links based on auth state
+  // Build nav links: Home, Studio, Dashboard(auth), Pricing, Billing(auth), Demo
   const navLinks = user
-    ? [...baseLinks, { label: "Dashboard", href: "/dashboard" }, { label: "Billing", href: "/billing" }]
-    : [...baseLinks, { label: "Login", href: "/login" }];
+    ? [...baseLinks, ...authLinks, ...sharedLinks, ...authLinks2, ...tailLinks]
+    : [...baseLinks, ...sharedLinks, ...tailLinks, { label: "Login", href: "/login" }];
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 40);
@@ -76,7 +89,6 @@ const Navbar = () => {
           <div className="max-w-7xl mx-auto flex items-center justify-between" ref={dropdownRef}>
             {/* Logo */}
             <Link to="/" className="flex items-center gap-2 group shrink-0">
-
               <img src="/logo.jpg" alt="JusDub" className="h-8 w-auto object-contain" />
             </Link>
 
@@ -104,14 +116,10 @@ const Navbar = () => {
                     Sign Out
                   </button>
                 )}
-                <ModeToggle />
               </div>
 
-              {/* Mobile Menu Trigger & Dropdown (Keep existing dropdown logic for mobile if needed, or simplify) */}
-              {/* We can keep the dropdown for mobile only, or just use the button as before but styled differently */}
-
+              {/* Mobile Menu */}
               <div className="md:hidden relative flex items-center gap-2">
-                <ModeToggle />
                 <button
                   onClick={() => setDropdownOpen(!dropdownOpen)}
                   className="flex items-center gap-1 px-3 py-1.5 rounded-full text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-white/10 transition-colors border border-white/10"

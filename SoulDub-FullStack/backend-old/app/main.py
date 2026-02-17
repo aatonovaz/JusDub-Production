@@ -1,0 +1,70 @@
+"""FastAPI main application."""
+import logging
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
+
+from app.config import settings
+from app.api import router
+
+# Setup logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+# Create FastAPI app
+app = FastAPI(
+    title="SoulDub API",
+    description="AI-powered video dubbing with voice preservation",
+    version="1.0.0",
+    docs_url="/api/docs",
+    redoc_url="/api/redoc"
+)
+
+# CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.get_allowed_origins(),
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Create directories
+Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
+Path(settings.output_dir).mkdir(parents=True, exist_ok=True)
+
+# Mount static files
+app.mount("/outputs", StaticFiles(directory=settings.output_dir), name="outputs")
+
+# Include API router
+app.include_router(router, prefix="/api")
+
+
+@app.get("/")
+async def root():
+    """Root endpoint."""
+    return {
+        "message": "SoulDub API",
+        "version": "1.0.0",
+        "docs": "/api/docs"
+    }
+
+
+@app.get("/health")
+async def health_check():
+    """Health check endpoint."""
+    return {"status": "healthy"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(
+        "app.main:app",
+        host=settings.host,
+        port=settings.port,
+        reload=settings.reload
+    )

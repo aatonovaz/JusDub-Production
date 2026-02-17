@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from "react";
+import { Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import Navbar from "@/components/Navbar";
 import { useAuth } from "@/contexts/AuthContext";
-import { supabase } from "@/lib/supabase";
+import { db, auth } from "@/lib/firebase"; // Use Firestore
+import { collection, query, where, orderBy, getDocs, doc, getDoc, addDoc, updateDoc, deleteDoc, writeBatch, serverTimestamp } from "firebase/firestore";
 import {
     BarChart3, CreditCard, FileText, Settings, TrendingUp,
-    Plus, Trash2, Star, Download, Mail,
-    Building, Check, Crown, Zap, ArrowRight, X, Shield, Users
+    Plus, Trash2, Star, Download, Check, Mail,
+    Building, Crown, Zap, X, Shield
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -144,7 +146,7 @@ function buildHeatmap(projects: ProjectRecord[]) {
 // ─── Main Component ──────────────────────────────────────────
 
 const Billing = () => {
-    const { user } = useAuth();
+    const { user } = useAuth(); // This user is from AuthContext, which has Firestore data mixed in
     const [activeTab, setActiveTab] = useState<TabId>("usage");
     const [projects, setProjects] = useState<ProjectRecord[]>([]);
     const [loading, setLoading] = useState(true);
@@ -213,39 +215,62 @@ const Billing = () => {
 
     // ── Fetch real data ──
     useEffect(() => {
-        if (!user) return;
+        const currentUser = auth.currentUser;
+        if (!currentUser) return;
+
         const fetchData = async () => {
             setLoading(true);
             try {
-                // Fetch projects
-                const { data, error } = await supabase
-                    .from("projects")
-                    .select("id, name, status, created_at, target_language, results")
-                    .eq("user_id", user.id)
-                    .order("created_at", { ascending: false });
-                if (error) throw error;
-                setProjects((data as ProjectRecord[]) || []);
+                // Fetch projects from Firestore
+                const projectsRef = collection(db, "projects");
+                // Need compound index for user_id + created_at desc. Firestore might complain.
+                // Fallback: fetch all for user then sort in memory if needed or use simple query.
+                // Let's try simple query first.
+                const q = query(projectsRef, where("user_id", "==", currentUser.uid));
+                const snapshot = await getDocs(q);
 
-                // Fetch payment methods
-                const { data: cardsData } = await supabase
-                    .from("payment_methods")
-                    .select("*")
-                    .eq("user_id", user.id)
-                    .order("created_at", { ascending: false });
+                const projectsData = snapshot.docs.map(doc => {
+                    const data = doc.data();
+                    let created_at = data.created_at;
+                    if (created_at?.toDate) created_at = created_at.toDate().toISOString();
+                    // Fallback if created_at is missing, use now
+                    if (!created_at) created_at = new Date().toISOString();
+
+                    return {
+                        id: doc.id,
+                        ...data,
+                        created_at
+                    } as ProjectRecord;
+                });
+
+                // Sort client side to avoid index requirement for now
+                projectsData.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+                setProjects(projectsData);
+
+                // Fetch payment methods from Firestore subcollection
+                const cardsRef = collection(db, "users", currentUser.uid, "payment_methods");
+                const cardsSnap = await getDocs(cardsRef);
+                const cardsData = cardsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as any));
+                // Sort
+                cardsData.sort((a, b) => {
+                    const tA = a.created_at?.toDate?.().getTime() || 0;
+                    const tB = b.created_at?.toDate?.().getTime() || 0;
+                    return tB - tA;
+                });
                 if (cardsData) setCards(cardsData);
 
-                // Fetch billing details from profile
-                const { data: profile } = await supabase
-                    .from("profiles")
-                    .select("billing_email, tax_id")
-                    .eq("id", user.id)
-                    .single();
-                if (profile) {
-                    setBillingEmail(profile.billing_email || user.email || "");
-                    setTaxId(profile.tax_id || "");
+                // Fetch billing details from user document
+                // AuthContext usually provides this, but we can fetch fresh
+                const userRef = doc(db, "users", currentUser.uid);
+                const userSnap = await getDoc(userRef);
+                if (userSnap.exists()) {
+                    const userData = userSnap.data();
+                    setBillingEmail(userData.billing_email || currentUser.email || "");
+                    setTaxId(userData.tax_id || "");
                 }
             } catch (e) {
                 console.error("Failed to fetch billing data:", e);
+                toast.error("Could not load billing data");
             } finally {
                 setLoading(false);
             }
@@ -261,14 +286,18 @@ const Billing = () => {
     const totalSeconds = completedProjects.reduce((s, p) => s + (p.results?.processing_time_seconds || 0), 0);
     const totalMinutes = totalSeconds / 60;
 
+    // Default to Free plan if missing
+    // User object comes from AuthContext which merges Firestore data
+    const userPlan = user.plan || "Free";
     const currentPlan = plans.find(
-        (p) => p.name.toLowerCase() === user.plan.toLowerCase()
+        (p) => p.name.toLowerCase() === userPlan.toLowerCase()
     ) || plans[0];
-    const limitMinutes = currentPlan.limits.minutes;
-    const minutesPct = limitMinutes === Infinity ? 5 : Math.min((totalMinutes / limitMinutes) * 100, 100);
 
-    const usageData = React.useMemo(() => buildDailyUsage(projects), [projects]);
-    const heatmap = React.useMemo(() => buildHeatmap(projects), [projects]);
+    const limitMinutes = currentPlan.limits.minutes;
+    // const minutesPct = limitMinutes === Infinity ? 5 : Math.min((totalMinutes / limitMinutes) * 100, 100);
+
+    const usageData = buildDailyUsage(projects);
+    const heatmap = buildHeatmap(projects);
 
     // Billing history = completed projects with cost
     const billingHistory = completedProjects.map((p) => ({
@@ -283,9 +312,9 @@ const Billing = () => {
 
     // ── Card Actions ──
     const handleDeleteCard = async (id: string) => {
+        if (!auth.currentUser) return;
         try {
-            const { error } = await supabase.from("payment_methods").delete().eq("id", id);
-            if (error) throw error;
+            await deleteDoc(doc(db, "users", auth.currentUser.uid, "payment_methods", id));
             setCards((c) => c.filter((x) => x.id !== id));
             toast.success("Card removed");
         } catch (e) {
@@ -294,12 +323,21 @@ const Billing = () => {
     };
 
     const handleSetDefault = async (id: string) => {
+        if (!auth.currentUser) return;
         try {
-            // Transaction-like update: set all false, then set one true
-            // Supabase doesn't support transactions in JS client easily, so we do it in two steps (not atomic but okay for this)
-            await supabase.from("payment_methods").update({ is_default: false }).eq("user_id", user.id);
-            const { error } = await supabase.from("payment_methods").update({ is_default: true }).eq("id", id);
-            if (error) throw error;
+            // Update all cards to false, then one to true
+            // Use batch write for atomicity
+            const batch = writeBatch(db);
+            const cardsRef = collection(db, "users", auth.currentUser.uid, "payment_methods");
+            const snapshot = await getDocs(cardsRef);
+
+            snapshot.docs.forEach(docSnap => {
+                batch.update(docSnap.ref, {
+                    is_default: docSnap.id === id
+                });
+            });
+
+            await batch.commit();
 
             setCards((c) => c.map((x) => ({ ...x, is_default: x.id === id })));
             toast.success("Default card updated");
@@ -339,21 +377,25 @@ const Billing = () => {
             return;
         }
 
+        if (!auth.currentUser) return;
+
         try {
             const [expMonth, expYear] = expiry.split("/").map(Number);
             const fullYear = 2000 + expYear;
 
-            const { data, error } = await supabase.from("payment_methods").insert({
-                user_id: user.id,
+            const newCard = {
                 brand: brand,
                 last4: cleanNum.slice(-4),
                 exp_month: expMonth,
                 exp_year: fullYear,
-                is_default: cards.length === 0
-            }).select().single();
+                is_default: cards.length === 0,
+                created_at: serverTimestamp(),
+                cardholder_name: cardholderName
+            };
 
-            if (error) throw error;
-            if (data) setCards((c) => [data, ...c]);
+            const docRef = await addDoc(collection(db, "users", auth.currentUser.uid, "payment_methods"), newCard);
+
+            setCards((c) => [{ id: docRef.id, ...newCard } as any, ...c]);
 
             setShowAddCard(false);
             setCardNumber("");
@@ -457,7 +499,7 @@ const Billing = () => {
                                                 limit: null,
                                                 unit: "",
                                                 color: "bg-green-500",
-                                                display: `$${(user.credits || 0).toFixed(2)}`,
+                                                display: `${user.credits || 0} credits`,
                                             },
                                         ].map((m) => (
                                             <div key={m.label} className="glass rounded-2xl border border-border/30 p-5">
@@ -488,7 +530,7 @@ const Billing = () => {
                                     <div className="glass rounded-2xl border border-border/30 p-4 flex items-center gap-3 text-xs text-muted-foreground">
                                         <Zap className="w-4 h-4 text-accent shrink-0" />
                                         <span>
-                                            Processing is charged at <strong className="text-foreground">${COST_PER_SECOND}/second</strong> (${(COST_PER_SECOND * 60).toFixed(2)}/min). Cost is deducted from your credits when each job completes.
+                                            <strong className="text-foreground">1 credit = 1 second</strong> of audio-only dubbing. <strong className="text-foreground">1 credit = 0.25 seconds</strong> of lip-sync dubbing (4 credits/sec). New accounts get <strong className="text-foreground">20 free credits</strong>. Credits are deducted when each job completes. Free tier videos include a watermark.
                                         </span>
                                     </div>
 
@@ -798,137 +840,87 @@ const Billing = () => {
                                     {/* Plan Cards */}
                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                         {plans.map((plan, i) => {
-                                            const isCurrent = plan.name.toLowerCase() === user.plan.toLowerCase();
+                                            const isCurrent = currentPlan.name === plan.name;
                                             return (
                                                 <motion.div
                                                     key={plan.name}
                                                     initial={{ opacity: 0, y: 20 }}
                                                     animate={{ opacity: 1, y: 0 }}
                                                     transition={{ delay: i * 0.1 }}
-                                                    whileHover={{ y: -4 }}
-                                                    className={`glass rounded-2xl border p-6 flex flex-col relative overflow-hidden ${isCurrent ? "border-primary/50 ring-1 ring-primary/20" : "border-border/30"
-                                                        }`}
+                                                    className={`glass rounded-2xl p-6 relative overflow-hidden group border ${isCurrent ? 'border-primary/50 ring-1 ring-primary/20' : 'border-border/30'}`}
                                                 >
-                                                    {isCurrent && (
-                                                        <div className="absolute top-3 right-3 text-[10px] px-2 py-0.5 rounded-full bg-primary/20 text-primary font-semibold">
-                                                            Current
+                                                    {plan.popular && (
+                                                        <div className="absolute top-0 right-0 bg-primary/20 text-primary text-[10px] uppercase font-bold px-3 py-1 rounded-bl-xl">
+                                                            Popular
                                                         </div>
                                                     )}
-                                                    <plan.icon className={`w-7 h-7 mb-3 ${plan.popular ? "text-accent" : "text-primary"}`} />
-                                                    <h3 className="font-display text-xl font-bold">{plan.name}</h3>
-                                                    <p className="text-2xl font-bold mt-2">
-                                                        {plan.price}
-                                                        {plan.period && <span className="text-sm font-normal text-muted-foreground">{plan.period}</span>}
-                                                    </p>
-                                                    {plan.availableSoon ? (
-                                                        <div className="mt-4 flex-1 flex items-center justify-center">
-                                                            <p className="text-sm text-muted-foreground/50 italic">Available Soon</p>
+                                                    {plan.availableSoon && !isCurrent && (
+                                                        <div className="absolute top-0 right-0 bg-accent/20 text-accent text-[10px] uppercase font-bold px-3 py-1 rounded-bl-xl">
+                                                            Coming Soon
                                                         </div>
+                                                    )}
+
+                                                    <div className="mb-4">
+                                                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center mb-4 ${isCurrent ? 'bg-primary/20 text-primary' : 'bg-muted/10 text-muted-foreground'}`}>
+                                                            <plan.icon className="w-5 h-5" />
+                                                        </div>
+                                                        <h3 className="font-bold text-lg">{plan.name}</h3>
+                                                        <p className="text-xs text-muted-foreground">{plan.subtitle}</p>
+                                                    </div>
+
+                                                    <div className="mb-6">
+                                                        <p className="text-2xl font-bold">{plan.price}</p>
+                                                        {plan.period && <p className="text-xs text-muted-foreground">{plan.period}</p>}
+                                                    </div>
+
+                                                    <ul className="space-y-2 mb-6">
+                                                        {plan.features.map((feat) => (
+                                                            <li key={feat} className="flex items-center gap-2 text-xs text-muted-foreground">
+                                                                <Check className="w-3 h-3 text-green-400" />
+                                                                {feat}
+                                                            </li>
+                                                        ))}
+                                                    </ul>
+
+                                                    {isCurrent ? (
+                                                        <button
+                                                            disabled
+                                                            className="w-full py-2.5 rounded-xl text-sm font-medium bg-primary/20 text-primary cursor-default"
+                                                        >
+                                                            Current Plan
+                                                        </button>
+                                                    ) : plan.availableSoon ? (
+                                                        <Link
+                                                            to={`/waitlist?plan=${plan.name}`}
+                                                            className="block w-full py-2.5 rounded-xl text-sm font-medium text-center btn-gradient text-white hover:scale-[1.02] transition-all"
+                                                        >
+                                                            {plan.buttonText}
+                                                        </Link>
                                                     ) : (
-                                                        <ul className="mt-4 space-y-2 flex-1">
-                                                            {plan.features.map((f) => (
-                                                                <li key={f} className="text-xs text-muted-foreground flex items-center gap-2">
-                                                                    <Check className="w-3 h-3 text-primary shrink-0" /> {f}
-                                                                </li>
-                                                            ))}
-                                                        </ul>
+                                                        <button
+                                                            className="w-full py-2.5 rounded-xl text-sm font-medium btn-gradient text-white hover:scale-[1.02] transition-all"
+                                                        >
+                                                            {plan.buttonText}
+                                                        </button>
                                                     )}
-                                                    <p className="text-muted-foreground text-sm mt-1 mb-4 h-10">{plan.subtitle}</p>
-                                                    <button
-                                                        disabled={isCurrent || plan.price === "Available Soon" && plan.name !== "Creator"}
-                                                        onClick={() => toast.info(`Switching to ${plan.name} plan — coming soon!`)}
-                                                        className={`mt-4 w-full py-2.5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-all ${isCurrent
-                                                            ? "glass border border-border/30 text-muted-foreground cursor-default"
-                                                            : plan.price === "Available Soon" && plan.name !== "Creator"
-                                                                ? "glass border border-border/30 text-muted-foreground/50 cursor-not-allowed"
-                                                                : "btn-gradient text-white hover:shadow-lg"
-                                                            }`}
-                                                    >
-                                                        {isCurrent ? "Current Plan" : plan.buttonText}
-                                                    </button>
                                                 </motion.div>
-                                            );
+                                            )
                                         })}
                                     </div>
 
-                                    {/* Usage Summary */}
                                     <div className="glass rounded-2xl border border-border/30 p-6">
-                                        <h3 className="font-semibold text-sm mb-3">Usage Summary</h3>
-                                        <div className="space-y-3">
-                                            <div className="flex items-center justify-between py-2 border-b border-border/10">
-                                                <span className="text-sm text-muted-foreground">Total processing time</span>
-                                                <span className="text-sm font-medium">{totalMinutes.toFixed(1)} min ({totalSeconds.toFixed(1)}s)</span>
-                                            </div>
-                                            <div className="flex items-center justify-between py-2 border-b border-border/10">
-                                                <span className="text-sm text-muted-foreground">Total cost incurred</span>
-                                                <span className="text-sm font-medium">${totalCost.toFixed(2)}</span>
-                                            </div>
-                                            <div className="flex items-center justify-between py-2 border-b border-border/10">
-                                                <span className="text-sm text-muted-foreground">Rate</span>
-                                                <span className="text-sm font-medium">${COST_PER_SECOND}/sec (${(COST_PER_SECOND * 60).toFixed(2)}/min)</span>
-                                            </div>
-                                            <div className="flex items-center justify-between py-2">
-                                                <span className="text-sm text-muted-foreground">Credits remaining</span>
-                                                <span className="text-sm font-bold text-primary">${(user.credits || 0).toFixed(2)}</span>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    {/* Billing Details */}
-                                    <div className="glass rounded-2xl border border-border/30 p-6">
-                                        <h3 className="font-semibold text-sm mb-4">Billing Details</h3>
-                                        <div className="space-y-4">
-                                            <div>
-                                                <label className="text-xs text-muted-foreground block mb-1 flex items-center gap-1">
-                                                    <Mail className="w-3 h-3" /> Billing Email
-                                                </label>
-                                                <input
-                                                    type="email"
-                                                    value={billingEmail}
-                                                    onChange={(e) => setBillingEmail(e.target.value)}
-                                                    className="w-full sm:w-96 px-4 py-2.5 rounded-xl glass border border-border/30 text-sm bg-transparent focus:outline-none focus:border-primary/50"
-                                                />
-                                            </div>
-                                            <div>
-                                                <label className="text-xs text-muted-foreground block mb-1 flex items-center gap-1">
-                                                    <Building className="w-3 h-3" /> Tax ID / VAT Number
-                                                </label>
-                                                <input
-                                                    type="text"
-                                                    value={taxId}
-                                                    onChange={(e) => setTaxId(e.target.value)}
-                                                    placeholder="e.g. EU123456789"
-                                                    className="w-full sm:w-96 px-4 py-2.5 rounded-xl glass border border-border/30 text-sm bg-transparent focus:outline-none focus:border-primary/50"
-                                                />
-                                            </div>
-                                            <button
-                                                onClick={async () => {
-                                                    try {
-                                                        const { error } = await supabase
-                                                            .from("profiles")
-                                                            .update({ billing_email: billingEmail, tax_id: taxId })
-                                                            .eq("id", user.id);
-                                                        if (error) throw error;
-                                                        toast.success("Billing details saved to database");
-                                                    } catch (e) {
-                                                        console.error("Failed to save billing details:", e);
-                                                        toast.error("Failed to save billing details");
-                                                    }
-                                                }}
-                                                className="px-5 py-2.5 rounded-xl btn-gradient text-white text-sm font-medium"
-                                            >
-                                                Save Changes
-                                            </button>
-                                        </div>
+                                        <h3 className="font-semibold text-lg mb-4">Enterprise Customization</h3>
+                                        <p className="text-sm text-muted-foreground mb-4">
+                                            Need a custom dubbing model or higher concurrencies? We offer dedicated GPU instances and custom voice cloning pipelines for enterprise/studio needs.
+                                        </p>
+                                        <button className="px-5 py-2.5 rounded-xl border border-border/30 hover:bg-muted/10 transition-colors text-sm font-medium flex items-center gap-2">
+                                            <Mail className="w-4 h-4" /> Contact Enterprise Sales
+                                        </button>
                                     </div>
                                 </motion.div>
                             )}
                         </AnimatePresence>
                     )}
-
-                    {/* ═══════════════════════════════════════════════════ */}
-                    {/* TEAM TAB                                           */}
-                    {/* ═══════════════════════════════════════════════════ */}
                 </div>
             </div>
         </div>
