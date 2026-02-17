@@ -73,7 +73,7 @@ async def sync_user(user = Depends(get_current_user)):
             'plan': user_data.get('plan', 'Free'),
             'credits': user_data.get('credits', 0),
             'avatar': user_data.get('avatar_url', ''),
-            'totalMinutesDubbed': user_data.get('total_minutes_dubbed', 0),
+            'totalSecondsDubbed': user_data.get('total_seconds_dubbed', user_data.get('total_minutes_dubbed', 0) * 60),
             'projectsCompleted': user_data.get('projects_completed', 0),
             'projectsDeleted': user_data.get('projects_deleted', 0),
             'termsAcceptedAt': user_data.get('terms_accepted_at', None),

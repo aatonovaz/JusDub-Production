@@ -31,12 +31,12 @@ interface User {
   email: string;
   plan: string;
   credits: number;
-  totalMinutesDubbed?: number;
+  totalSecondsDubbed?: number;
   projectsCompleted?: number;
   projectsDeleted?: number;
 }
 
-const AnimatedCounter = ({ value, duration = 1500 }: { value: number; duration?: number }) => {
+const AnimatedCounter = ({ value, duration = 1500, decimals = 0 }: { value: number; duration?: number; decimals?: number }) => {
   const [count, setCount] = useState(0);
   useEffect(() => {
     let start = 0;
@@ -47,12 +47,12 @@ const AnimatedCounter = ({ value, duration = 1500 }: { value: number; duration?:
         setCount(value);
         clearInterval(timer);
       } else {
-        setCount(Math.floor(start));
+        setCount(start);
       }
     }, 16);
     return () => clearInterval(timer);
   }, [value, duration]);
-  return <span>{count}</span>;
+  return <span>{decimals > 0 ? count.toFixed(decimals) : Math.floor(count)}</span>;
 };
 
 const Dashboard = () => {
@@ -193,9 +193,9 @@ const Dashboard = () => {
           {/* Stats Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 mb-8">
             {[
-              { icon: Clock, label: "Time Used", value: user.totalMinutesDubbed || 0, suffix: " min", color: "primary" },
-              { icon: CreditCard, label: "Processing Cost", value: (user.totalMinutesDubbed || 0) * 0.50, prefix: "$", suffix: "", color: "primary" },
-              { icon: Zap, label: "Credits Remaining", value: user.credits, prefix: "", suffix: " cr", color: "accent" },
+              { icon: Clock, label: "Time Used", value: user.totalSecondsDubbed || 0, suffix: " sec", color: "primary" },
+              { icon: CreditCard, label: "Processing Cost", value: ((user.totalSecondsDubbed || 0) / 60) * 0.50, prefix: "$", suffix: "", color: "primary", decimals: 2 },
+              { icon: Zap, label: "Credits Remaining", value: parseFloat((user.credits || 0).toFixed(3)), prefix: "", suffix: " cr", color: "accent", decimals: 3 },
               { icon: FolderOpen, label: "Projects Completed", value: user.projectsCompleted || 0, suffix: "", color: "primary" },
               { icon: Trash2, label: "Projects Deleted", value: user.projectsDeleted || 0, suffix: "", color: "red" },
             ].map((stat, i) => (
@@ -212,7 +212,7 @@ const Dashboard = () => {
                   stat.color === 'red' ? 'text-red-400' : 'text-primary'
                   }`} />
                 <p className="text-3xl font-bold mb-1">
-                  {stat.prefix}<AnimatedCounter value={stat.value} />{stat.suffix}
+                  {stat.prefix}<AnimatedCounter value={stat.value} decimals={(stat as any).decimals || 0} />{stat.suffix}
                 </p>
                 <p className="text-xs text-muted-foreground">{stat.label}</p>
               </motion.div>

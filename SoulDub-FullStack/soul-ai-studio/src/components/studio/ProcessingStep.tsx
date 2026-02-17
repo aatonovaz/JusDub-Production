@@ -35,8 +35,11 @@ const funMessages = [
 ];
 
 const ProcessingStep = ({ onComplete, projectId, uploadProgress = 0, error, onRetry }: Props) => {
-  const [logs, setLogs] = useState<{ msg: string; type: string }[]>([]);
-  const [progress, setProgress] = useState(0);
+  const [logs, setLogs] = useState<{ msg: string; type: string }[]>(
+    // If we already have a projectId (HITL resume), show immediate feedback
+    projectId ? [{ msg: "> Resuming processing pipeline...", type: 'info' }] : []
+  );
+  const [progress, setProgress] = useState(projectId ? 10 : 0);
   const [done, setDone] = useState(false);
   const [funMsgIndex, setFunMsgIndex] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);

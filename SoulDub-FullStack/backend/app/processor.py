@@ -413,8 +413,13 @@ class DubbingProcessor:
                         current_credits = user_snap.to_dict().get("credits", 0)
                         cost = min(cost, current_credits)
                     
+                    update_data = {
+                        "projects_completed": firestore.Increment(1),
+                        "total_seconds_dubbed": firestore.Increment(round(processed_duration, 1)),
+                    }
                     if cost > 0:
-                        user_ref.update({"credits": firestore.Increment(-cost)})
+                        update_data["credits"] = firestore.Increment(-cost)
+                    user_ref.update(update_data)
                     
                     logger.info(f"HITL: Deducted {cost} credits for user {metadata['user_id']} ({processed_duration:.1f}s × {cost_factor}cr/s)")
                     job.metadata["cost"] = cost
@@ -1104,8 +1109,13 @@ class DubbingProcessor:
                         current_credits = user_snap.to_dict().get("credits", 0)
                         cost = min(cost, current_credits)  # Never go negative
                     
+                    update_data = {
+                        "projects_completed": firestore.Increment(1),
+                        "total_seconds_dubbed": firestore.Increment(round(processed_duration, 1)),
+                    }
                     if cost > 0:
-                        user_ref.update({"credits": firestore.Increment(-cost)})
+                        update_data["credits"] = firestore.Increment(-cost)
+                    user_ref.update(update_data)
                     
                     logger.info(
                         f"Deducted {cost} credits for user {metadata['user_id']} "

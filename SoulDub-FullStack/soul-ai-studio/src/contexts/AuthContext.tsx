@@ -10,7 +10,7 @@ interface User {
   plan: string;
   credits: number;
   avatar: string;
-  totalMinutesDubbed?: number;
+  totalSecondsDubbed?: number;
   projectsCompleted?: number;
   projectsDeleted?: number;
   termsAcceptedAt?: string;
@@ -98,7 +98,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         plan: userData.plan,
         credits: userData.credits,
         avatar: userData.avatar,
-        totalMinutesDubbed: userData.totalMinutesDubbed,
+        totalSecondsDubbed: userData.totalSecondsDubbed,
         projectsCompleted: userData.projectsCompleted,
         projectsDeleted: userData.projectsDeleted,
         termsAcceptedAt: userData.termsAcceptedAt || null,
