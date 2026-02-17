@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { auth, db, googleProvider } from '@/lib/firebase';
-import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
+import { onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, User as FirebaseUser } from 'firebase/auth';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 
 interface User {
@@ -121,8 +121,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const loginWithGoogle = async () => {
     try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (error) {
+      // Detect mobile: use redirect (popups are blocked on many mobile browsers)
+      const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+        window.innerWidth < 768;
+
+      if (isMobile) {
+        // Redirect-based flow — page will reload after auth
+        await signInWithRedirect(auth, googleProvider);
+      } else {
+        // Popup-based flow — works reliably on desktop
+        await signInWithPopup(auth, googleProvider);
+      }
+    } catch (error: any) {
+      // If popup was blocked, fall back to redirect
+      if (error.code === 'auth/popup-blocked' || error.code === 'auth/popup-closed-by-user') {
+        console.warn('Popup blocked, falling back to redirect...');
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
       console.error("Google Sign-In Error:", error);
       throw error;
     }

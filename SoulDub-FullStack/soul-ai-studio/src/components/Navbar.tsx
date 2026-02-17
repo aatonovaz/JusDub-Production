@@ -82,7 +82,7 @@ const Navbar = () => {
             relative transition-all duration-500 px-4 sm:px-6 py-3 border-b border-white/5
             ${scrolled
               ? "glass-strong backdrop-blur-2xl bg-[hsl(var(--glass-bg)/0.9)] shadow-lg"
-              : "glass bg-background/50 backdrop-blur-sm"
+              : "backdrop-blur-xl bg-background/85 md:bg-background/50 md:backdrop-blur-sm"
             }
           `}
         >
