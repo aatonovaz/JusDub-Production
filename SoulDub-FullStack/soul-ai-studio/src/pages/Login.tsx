@@ -49,7 +49,7 @@ const Login = () => {
             initial={{ x: -100, opacity: 0 }}
             animate={{ x: 0, opacity: 1 }}
             transition={{ delay: 0.3, duration: 0.8 }}
-            className="relative w-full md:w-1/2 h-[250px] md:h-full flex flex-col items-center justify-center overflow-hidden"
+            className="relative w-full md:w-1/2 h-auto min-h-[220px] md:h-full flex flex-col items-center justify-center overflow-hidden py-4 md:py-0"
           >
             {/* Diagonal overlay */}
             <div
@@ -58,7 +58,7 @@ const Login = () => {
             />
 
             {/* India Map Animation */}
-            <div className="relative z-20 w-full h-[280px] md:h-[350px] p-4 flex items-center justify-center">
+            <div className="relative z-20 w-full h-[160px] md:h-[350px] px-4 flex items-center justify-center">
               <img
                 src="/supawork-f1710cc8fcbb4357a7325285ac5007fb.gif"
                 alt="Digital Earth India Map Animation"
@@ -70,10 +70,10 @@ const Login = () => {
               initial={{ y: 20, opacity: 0 }}
               animate={{ y: 0, opacity: 1 }}
               transition={{ delay: 0.6 }}
-              className="relative z-20 text-center px-6"
+              className="relative z-20 text-center px-6 py-2"
             >
-              <h2 className="font-display text-2xl md:text-3xl font-bold text-gradient-hero mb-2">Welcome Back</h2>
-              <p className="text-muted-foreground text-sm">Continue your dubbing journey</p>
+              <h2 className="font-display text-xl md:text-3xl font-bold text-gradient-hero mb-1">Welcome Back</h2>
+              <p className="text-muted-foreground text-xs md:text-sm">Continue your dubbing journey</p>
             </motion.div>
 
             {/* Animated gradient ring */}

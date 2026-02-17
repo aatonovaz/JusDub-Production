@@ -41,9 +41,11 @@ const ProcessingStep = ({ onComplete, projectId, uploadProgress = 0, error, onRe
   );
   const [progress, setProgress] = useState(projectId ? 10 : 0);
   const [done, setDone] = useState(false);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [funMsgIndex, setFunMsgIndex] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const pollingRef = useRef<NodeJS.Timeout | null>(null);
+  const mountTimeRef = useRef<number>(Date.now());
 
   // Rotate fun messages every 4 seconds
   useEffect(() => {
@@ -103,12 +105,25 @@ const ProcessingStep = ({ onComplete, projectId, uploadProgress = 0, error, onRe
         });
 
         if (status.status === 'completed' || status.status === 'downloaded') {
-          setDone(true);
           setProgress(100);
           setLogs(prev => [...prev, { msg: "✅ Processing complete!", type: 'success' }]);
 
+          // Store video URL for inline display
+          if (status.video_url) {
+            setVideoUrl(status.video_url);
+          }
+
+          // Ensure minimum 3s on screen so user sees progress, not a flash
+          const elapsed = Date.now() - mountTimeRef.current;
+          const minDisplayTime = 3000;
+          const waitTime = Math.max(0, minDisplayTime - elapsed);
+
           if (pollingRef.current) clearTimeout(pollingRef.current);
-          setTimeout(onComplete, 1500);
+          setTimeout(() => {
+            setDone(true);
+            // Give user 2s to see the 100% state before transitioning
+            setTimeout(onComplete, 2000);
+          }, waitTime);
         } else if (status.status === 'failed') {
           setLogs(prev => [...prev, { msg: `❌ Job Failed: ${status.error || 'Unknown error'}`, type: 'error' }]);
           if (pollingRef.current) clearTimeout(pollingRef.current);
@@ -116,7 +131,10 @@ const ProcessingStep = ({ onComplete, projectId, uploadProgress = 0, error, onRe
           // If HITL, we might consider it 'done' for this step to move to review
           setDone(true);
           if (pollingRef.current) clearTimeout(pollingRef.current);
-          setTimeout(onComplete, 1000); // onComplete triggers transition to next step (Review)
+
+          const elapsed = Date.now() - mountTimeRef.current;
+          const waitTime = Math.max(0, 2000 - elapsed);
+          setTimeout(onComplete, waitTime);
         } else {
           pollingRef.current = setTimeout(pollStatus, 2000);
         }
@@ -260,6 +278,26 @@ const ProcessingStep = ({ onComplete, projectId, uploadProgress = 0, error, onRe
           )}
         </div>
       </div>
+
+      {/* Inline video preview when done */}
+      {done && videoUrl && (
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="mt-4 rounded-2xl glass border border-green-500/30 overflow-hidden"
+        >
+          <div className="px-4 py-2 border-b border-border/30 bg-green-500/10 flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
+            <span className="text-xs font-medium text-green-400">Your dubbed video is ready!</span>
+          </div>
+          <video
+            src={videoUrl}
+            controls
+            autoPlay={false}
+            className="w-full max-h-[300px] object-contain bg-black"
+          />
+        </motion.div>
+      )}
 
       {/* Status */}
       <div className="mt-4 flex items-center justify-center gap-2 text-sm">

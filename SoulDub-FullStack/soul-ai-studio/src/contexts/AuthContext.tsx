@@ -39,6 +39,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN
     });
 
+    // Handle redirect result from signInWithRedirect (mobile flow)
+    getRedirectResult(auth)
+      .then((result) => {
+        if (result?.user) {
+          console.log("AuthContext: Redirect sign-in successful for", result.user.uid);
+          // onAuthStateChanged will handle the rest
+        }
+      })
+      .catch((error) => {
+        console.error("AuthContext: Redirect result error:", error);
+      });
+
     console.log("AuthContext: Setting up onAuthStateChanged listener");
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       console.log("AuthContext: auth state changed", currentUser ? `Logged in: ${currentUser.uid}` : "Logged out");
