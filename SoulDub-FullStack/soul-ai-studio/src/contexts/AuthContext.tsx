@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { auth, db, googleProvider } from '@/lib/firebase';
-import { onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult, signOut, User as FirebaseUser } from 'firebase/auth';
+import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 
 interface User {
@@ -39,17 +39,6 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN
     });
 
-    // Handle redirect result from signInWithRedirect (mobile flow)
-    getRedirectResult(auth)
-      .then((result) => {
-        if (result?.user) {
-          console.log("AuthContext: Redirect sign-in successful for", result.user.uid);
-          // onAuthStateChanged will handle the rest
-        }
-      })
-      .catch((error) => {
-        console.error("AuthContext: Redirect result error:", error);
-      });
 
     console.log("AuthContext: Setting up onAuthStateChanged listener");
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
@@ -133,23 +122,17 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const loginWithGoogle = async () => {
     try {
-      // Detect mobile: use redirect (popups are blocked on many mobile browsers)
-      const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
-        window.innerWidth < 768;
-
-      if (isMobile) {
-        // Redirect-based flow — page will reload after auth
-        await signInWithRedirect(auth, googleProvider);
-      } else {
-        // Popup-based flow — works reliably on desktop
-        await signInWithPopup(auth, googleProvider);
-      }
+      // Always use popup — signInWithRedirect requires Firebase Hosting
+      // which is not set up for this project
+      await signInWithPopup(auth, googleProvider);
     } catch (error: any) {
-      // If popup was blocked, fall back to redirect
-      if (error.code === 'auth/popup-blocked' || error.code === 'auth/popup-closed-by-user') {
-        console.warn('Popup blocked, falling back to redirect...');
-        await signInWithRedirect(auth, googleProvider);
-        return;
+      if (error.code === 'auth/popup-closed-by-user') {
+        console.warn('Sign-in popup was closed by user');
+        return; // Not an error, user just cancelled
+      }
+      if (error.code === 'auth/popup-blocked') {
+        console.error('Popup blocked by browser. Please allow popups for this site.');
+        throw new Error('Sign-in popup was blocked. Please allow popups for this site in your browser settings and try again.');
       }
       console.error("Google Sign-In Error:", error);
       throw error;
