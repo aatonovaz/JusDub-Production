@@ -11,10 +11,12 @@ separator_image = (
     # Install system packages for downloading and audio processing.
     .apt_install("aria2", "ffmpeg")
     .pip_install(
-        "audio-separator[gpu]==0.17.5",
-        "torch==2.1.2",
-        "torchaudio==2.1.2",
-        "numpy<2.0",  # Pin numpy to a version compatible with torch 2.1.2
+        # Latest version includes the overlap_add tensor mismatch fix (GitHub #113)
+        "audio-separator[gpu]",
+        "torch",
+        "torchaudio",
+        "numpy",
+        "soundfile",  # For defensive audio pre-processing
     )
     .run_commands(
         # Create a directory for the models
@@ -31,6 +33,56 @@ app = modal.App(
 )
 
 ROFORMER_MODEL = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
+
+# Chunk size used by the BS-Roformer model: 8 seconds at 44.1kHz
+CHUNK_SAMPLES_44100 = 44100 * 8  # 352800 samples
+
+
+def _pad_audio_to_safe_length(input_path: Path) -> None:
+    """
+    Normalize audio to 44.1kHz and pad to a length that's a clean multiple of
+    the BS-Roformer model's chunk size (352800 samples = 8s at 44.1kHz).
+
+    The model internally resamples all audio to 44.1kHz, so padding at the
+    original sample rate won't help — we must ensure alignment at 44.1kHz.
+    """
+    import soundfile as sf
+    import numpy as np
+    import librosa
+
+    TARGET_SR = 44100
+    CHUNK_SIZE = TARGET_SR * 8  # 352800 samples — the model's fixed chunk size
+
+    data, sr = sf.read(str(input_path))
+
+    # Step 1: Resample to 44.1kHz if needed (model always works at 44.1kHz internally)
+    if sr != TARGET_SR:
+        print(f"Resampling audio from {sr}Hz to {TARGET_SR}Hz for model compatibility.")
+        # librosa expects (samples,) or (samples, channels) — transpose if multi-channel
+        if data.ndim == 2:
+            # librosa wants (channels, samples) for multi-channel
+            data = librosa.resample(data.T, orig_sr=sr, target_sr=TARGET_SR).T
+        else:
+            data = librosa.resample(data, orig_sr=sr, target_sr=TARGET_SR)
+        sr = TARGET_SR
+
+    # Step 2: Pad to a clean multiple of the chunk size
+    total_samples = len(data)
+    remainder = total_samples % CHUNK_SIZE
+    if remainder == 0:
+        print(f"Audio ({total_samples} samples @ {sr}Hz) is already chunk-aligned. No padding needed.")
+    else:
+        pad_length = CHUNK_SIZE - remainder
+        print(f"Audio ({total_samples} samples @ {sr}Hz) has remainder {remainder}. "
+              f"Padding with {pad_length} silent samples.")
+        if data.ndim == 1:
+            data = np.pad(data, (0, pad_length), mode='constant')
+        else:
+            data = np.pad(data, ((0, pad_length), (0, 0)), mode='constant')
+
+    sf.write(str(input_path), data, sr)
+
+
 
 
 @app.function(
@@ -60,6 +112,10 @@ def separate(audio_bytes: bytes) -> tuple[bytes, bytes]:
         with open(input_path, "wb") as f:
             f.write(audio_bytes)
 
+        # Defensive: pad audio to safe chunk-aligned length to prevent
+        # overlap_add tensor mismatch on edge-case audio lengths
+        _pad_audio_to_safe_length(input_path)
+
         command = [
             "audio-separator",
             str(input_path),
@@ -83,7 +139,7 @@ def separate(audio_bytes: bytes) -> tuple[bytes, bytes]:
 
         print("BGM separation complete.")
 
-        # **FIX:** Instead of assuming filenames, dynamically find the output files.
+        # Dynamically find the output files.
         # The tool generates two new .wav files in the temp directory.
         output_files = sorted(
             [p for p in temp_path.glob("*.wav") if p.name != input_path.name]
