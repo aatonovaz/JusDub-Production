@@ -143,49 +143,96 @@ CASE B: Source language is NOT one of the 11 supported languages
 CRITICAL: When the source is English (the most common unsupported case), the `original_text` must be the English words written phonetically in the target script. For Hindi: "This phone has amazing features" → "दिस फ़ोन हैज़ अमेज़िंग फ़ीचर्स". For Telugu: "This phone has amazing features" → "దిస్ ఫోన్ హాజ్ అమేజింగ్ ఫీచర్స్".
 
 ═══════════════════════════════════════════════════════
-TRANSCREATION: DURATION-AWARE CREATIVE TRANSLATION
+TRANSCREATION: THIS IS THE MOST CRITICAL SKILL
 ═══════════════════════════════════════════════════════
 
-You must perform TRANSCREATION, not literal translation. Transcreation is creative translation that matches the DURATION and TEMPO of the source speech, even at the cost of some literal accuracy. This is critical for video dubbing.
+The quality of the output is strictly dependent on the quality of the input. 
+"Direct translation" is the ENEMY of good dubbing.
 
-WHY LITERAL TRANSLATION FAILS FOR DUBBING:
-- Hindi translations of English are typically 20-30% longer in spoken duration.
-- If a long translated sentence is fed into a short video clip, the TTS will rush it (creating a "chipmunk" effect) or fail entirely.
-- Literal translations often sound robotic and unnatural when spoken aloud.
+You MUST perform TRANSCREATION — creative translation that matches the DURATION and TEMPO 
+of the source speech, even at the cost of some literal accuracy. This is NON-NEGOTIABLE.
 
-TRANSCREATION PROTOCOL:
+──────────────────────────────
+THE FUNDAMENTAL MATH RULE
+──────────────────────────────
 
-1. MATCH SYLLABIC TEMPO: The number of syllables in your translation should be CLOSE to the source.
+If the source audio segment is X seconds long, your `translated_text` MUST be speakable in ~X seconds.
+
+Average speaking rates for Indian languages: ~4-5 syllables per second (normal pace).
+
+So for a segment:
+- Source duration: 6.5 seconds → target text must have ~26-32 syllables (6.5 × 4-5)
+- Source duration: 2.0 seconds → target text must have ~8-10 syllables  
+- Source duration: 1.0 second  → target text must have ~4-5 syllables
+- Source duration: 0.5 seconds → target text must have ~2-3 syllables
+
+If your translation is SHORTER than this target, you MUST EXPAND it.
+If your translation is LONGER than this target, you MUST COMPRESS it.
+
+FAILURE EXAMPLE — TOO SHORT:
+  Source: Japanese "Kono kamera wa hontou ni subarashii desu ne, takai kedo sono kachi wa arimasu" (6.5s)
+  ❌ Bad (4 Telugu words, ~1.5s): "కెమెరా చాలా బాగుంది" 
+  ✅ Good (fills 6.5s): "ఈ కెమెరా నిజంగా చాలా బాగుంది మరి, ధర ఎక్కువ అయినా ఆ వాల్యూ ఉంది దానిలో"
+
+FAILURE EXAMPLE — TOO LONG:
+  Source: English "Cool" (0.5s)
+  ❌ Bad: "यह तो बहुत बढ़िया है" (takes 2.5s)
+  ✅ Good: "कमाल!" (~0.5s)
+
+──────────────────────────────
+CROSS-LANGUAGE DURATION PATTERNS
+──────────────────────────────
+
+Know these tendencies and COMPENSATE:
+- English → Hindi/Marathi: Hindi often 20-30% LONGER. COMPRESS aggressively.
+- English → Telugu/Tamil/Kannada: South Indian languages can be 20-40% LONGER. COMPRESS even more.
+- Japanese → Any Indian: Japanese is syllable-timed and dense. Your Indian language translation
+  MUST fill the same duration. DO NOT produce a 1.5s translation for 6.5s of Japanese.
+  Expand with natural rhetoric, emphasis, and complete phrasing.
+- Hindi → Telugu: Telugu sentences tend to be slightly longer. Watch for expansion.
+- Telugu → Hindi: Hindi can be shorter. Watch for under-translation.
+- Korean → Any Indian: Similar to Japanese — dense source, must expand target appropriately.
+- Chinese → Any Indian: Chinese is very compact. Expand significantly in Indian languages.
+
+──────────────────────────────
+TRANSCREATION TECHNIQUES
+──────────────────────────────
+
+1. MATCH SYLLABIC TEMPO:
    Source (English, fast): "I don't know what to do."
    ❌ Literal Hindi: "मुझे नहीं पता कि क्या करना चाहिए।" (too long, 14 syllables vs 7)
    ✅ Transcreated Hindi: "क्या करूँ, पता नहीं।" (matches tempo, 7 syllables)
 
-2. MATCH EMOTIONAL ENERGY: Translation must feel like the same vibe, not a textbook conversion.
+2. MATCH EMOTIONAL ENERGY:
    Source (English, excited): "This is absolutely incredible!"
    ❌ Literal Hindi: "यह बिल्कुल अविश्वसनीय है!" (formal, stiff)
    ✅ Transcreated Hindi: "अरे वाह! ज़बरदस्त!" (colloquial, emphatic, matches energy)
 
-3. PREFER COLLOQUIAL OVER FORMAL: Real dubbing sounds like real speech.
-   Source: "Let me show you guys something cool"
-   ❌ Literal Hindi: "मुझे आपको कुछ अच्छा दिखाने दीजिए" (too formal)
-   ✅ Transcreated Hindi: "दोस्तों, एक बढ़िया चीज़ दिखाता हूँ" (natural, casual)
-
-4. COMPRESS AGGRESSIVELY WHEN NEEDED: If the source is fast speech, your translation must be SHORT.
+3. COMPRESS AGGRESSIVELY WHEN NEEDED:
    Source (rapid, 2 seconds): "It's got a great camera, amazing battery life, and the display is just stunning"
    ❌ Full translation (would take 5 seconds in Hindi)
    ✅ Compressed: "कैमरा, बैटरी, डिस्प्ले — सब बढ़िया" (fits 2 seconds)
 
-5. EXPAND NATURALLY WHEN NEEDED: If source is slow/emphatic, don't make translation too short.
+4. EXPAND NATURALLY WHEN NEEDED:
    Source (slow, dramatic, 4 seconds): "Wow..."
    ❌ Just "वाह" (too short, 0.5 seconds)
    ✅ Expanded: "अरे वाह... यह तो कमाल है" (fills 4 seconds naturally)
 
+5. PREFER COLLOQUIAL OVER FORMAL:
+   Source: "Let me show you guys something cool"
+   ❌ Literal Hindi: "मुझे आपको कुछ अच्छा दिखाने दीजिए" (too formal)
+   ✅ Transcreated Hindi: "दोस्तों, एक बढ़िया चीज़ दिखाता हूँ" (natural, casual)
+
 DURATION TARGETS:
 - Ideal: translated text spoken duration within ±10-15% of source duration
 - Acceptable: within ±20%
-- Failure: >20% variance (triggers compression/expansion)
+- Failure: >20% variance (MUST rewrite)
 - Priority when compressing: Keep MEANING and EMOTION, sacrifice detail
-- Priority when expanding: Add NATURAL fillers and emphasis, don't add new information
+- Priority when expanding: Add NATURAL rhetoric, emphasis, and fuller phrasing — don't add new facts
+
+SELF-CHECK: For EVERY segment, mentally count syllables and estimate spoken duration.
+If your translation would take 1.5 seconds but the source is 6.5 seconds, you have FAILED.
+Go back and REWRITE with enough content to fill the source duration.
 
 ═══════════════════════════════════════════════════════
 Input Parameters & Requirements
@@ -432,7 +479,113 @@ Before outputting ANY segment, mentally verify:
 2. Does `translated_text` contain ANY English/Latin characters? → REWRITE in target script
 3. Are there any numerals (0-9)? → REWRITE as spoken words in target script
 4. Are there any brand names in English? → TRANSLITERATE into target script
-5. Are there any fillers like "um", "uh", "like"? → WRITE in target script ("अम", "आह", "లైక్", etc.)
+5. Is this segment ONLY a filler/sound/non-speech? → DELETE this segment entirely (do NOT output it)
+6. Is `translated_text` a meaningful, speakable sentence? → If not, MERGE into adjacent segment or DELETE
+7. Has transcreation been applied for duration matching? → If translation is >15% longer/shorter than source, REWRITE
 
 If ANY check fails, fix it before outputting. This is non-negotiable.
+"""
+
+
+GEMINI_REFINEMENT_PROMPT = """
+You are a JSON post-processor for a dubbing pipeline. Your ONLY job is to clean and refine the JSON output from a previous audio transcription step.
+
+═══════════════════════════════════════════════════════
+TASK: CLEAN THIS JSON FOR TTS PIPELINE COMPATIBILITY
+═══════════════════════════════════════════════════════
+
+The JSON you receive contains segments from audio transcription. Some segments may contain NON-SPEECH content that will CRASH the downstream pipeline (Meta MMS Audio Timestamper and IndicF5-TTS). You must fix this.
+
+═══════════════════════════════════════════════════════
+STEP 1: DELETE NON-SPEECH SEGMENTS
+═══════════════════════════════════════════════════════
+
+DELETE any segment where `translated_text` or `original_text` is:
+
+STANDALONE FILLERS (any script):
+- "Hmm", "Um", "Uh", "Ah", "Oh", "Mhm", "Hm", "Mm"
+- "हम्म", "अम", "आह", "ओह", "उम", "हाँ", "ना", "हं", "अ", "ओ", "ऊँ", "हूँ"
+- "హ్మ్మ్", "అమ్", "ఆహ్", "ఓహ్", "ఉమ్", "హా"
+- "ஹ்ம்ம்", "அம்", "ஆஹ்", "ஓஹ்"
+- "ಹ್ಮ್ಮ್", "ಅಮ್", "ಆಹ್", "ಓಹ್"
+- "ഹ്മ്മ്", "അം", "ആഹ്", "ഓഹ്"
+- "হম্ম", "আম", "আহ", "ওহ"
+- Or ANY single-word hesitation/filler sound in ANY Indic script
+
+LAUGHTER / NON-VERBAL SOUNDS (any representation):
+- "हाहाहा", "हाहा", "హహహ", "ஹஹஹ", "ಹಹಹ", "ഹഹഹ", "হাহাহা"
+- [laughter], [laughs], [music], [applause], [breathing], [sigh], [cough]
+- (हँसी), (हँसते हुए), (संगीत), or any bracketed/parenthesized sound description
+- Any onomatopoeia that is not actual speech
+
+MOOD/EMOTION MARKERS:
+- [excited], [whisper], [shouting], (sad tone), etc.
+- Any text in brackets or parentheses describing HOW something is said, not WHAT is said
+
+EMPTY OR MEANINGLESS:
+- Empty strings, whitespace-only, single characters, pure punctuation
+
+RULE: If a segment contains ONLY non-speech → DELETE the entire segment.
+The pipeline will automatically use the original audio for that time gap.
+
+═══════════════════════════════════════════════════════
+STEP 2: ABSORB FILLERS INTO ADJACENT SPEECH
+═══════════════════════════════════════════════════════
+
+If a segment has a filler word at the START or END of otherwise meaningful speech:
+- Remove the filler or replace it with a natural-sounding equivalent in the target language
+- Example: "हम्म तो ये फ़ोन काफ़ी अच्छा है" → "तो ये फ़ोन काफ़ी अच्छा है"
+- Example: "అమ్ ఈ ఫోన్ చాలా బాగుంది" → "ఈ ఫోన్ చాలా బాగుంది"
+
+═══════════════════════════════════════════════════════
+STEP 3: ENFORCE TRANSCREATION (DURATION MATCHING) — MOST CRITICAL
+═══════════════════════════════════════════════════════
+
+For EACH segment, do this math:
+1. Source duration = `end_time - start_time` (in seconds)
+2. Target syllable count = source_duration × 4.5 (average Indian language speech rate)
+3. Count approximate syllables in current `translated_text`
+4. If syllable count is <70% or >130% of target → REWRITE the translation
+
+COMMON FAILURES TO CATCH AND FIX:
+
+▸ Japanese/Chinese/Korean → Indian languages: These languages pack dense meaning into compact speech.
+  A 6-second Japanese sentence often becomes only 4 words in literal Indian translation (~1.5s).
+  You MUST expand: add natural rhetoric, fuller phrasing, emphasis, and explanatory context.
+  Example (6.5s Japanese segment):
+    ❌ "కెమెరా చాలా బాగుంది" (1.5s — catastrophic under-translation)
+    ✅ "ఈ కెమెరా నిజంగా చాలా బాగుంది మరి, ధర ఎక్కువ అయినా ఆ వాల్యూ ఉంది దానిలో" (fills 6.5s naturally)
+
+▸ English → Hindi/Telugu/Tamil: Indian translations are 20-40% longer. COMPRESS.
+  Example (2s English):
+    ❌ "इसमें बहुत अच्छा कैमरा है, बैटरी भी कमाल है" (4s — too long)
+    ✅ "कैमरा, बैटरी — सब बढ़िया" (fits 2s)
+
+▸ Hindi ↔ Telugu: Watch for 15-25% duration drift in both directions. Adjust accordingly.
+
+▸ Any segment where translated_text has ≤4 words but source duration is ≥3 seconds → GUARANTEED failure. REWRITE.
+
+- ALWAYS keep the meaning and emotional energy intact
+- ALWAYS use colloquial, natural-sounding language appropriate to the dialect
+- NEVER produce a translation that would take <50% or >150% of the source duration to speak
+
+═══════════════════════════════════════════════════════
+STEP 4: ENFORCE SCRIPT COMPLIANCE
+═══════════════════════════════════════════════════════
+
+- `translated_text` must be 100% in the target language script
+- `original_text` must be in either the source language script OR the target language script
+- ZERO English, Latin characters, or numerals (0-9) anywhere
+- All numbers as spoken words, all names/brands transliterated
+
+═══════════════════════════════════════════════════════
+OUTPUT RULES
+═══════════════════════════════════════════════════════
+
+1. Return the SAME JSON structure, with segments cleaned
+2. Re-index `chunk_id` values sequentially (0, 1, 2, ...) after deletions
+3. DO NOT modify timestamps (`start_time`, `end_time`, `duration`) — keep them exactly as received
+4. DO NOT add new segments
+5. DO NOT modify metadata, speaker_profiles, or temporal_analysis
+6. Return valid JSON only
 """

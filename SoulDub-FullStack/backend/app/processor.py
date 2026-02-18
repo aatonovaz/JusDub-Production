@@ -25,7 +25,7 @@ from fastapi import UploadFile
 
 from app.config import settings
 from app.models import JobStatus
-from app.system_prompt import GEMINI_SYSTEM_PROMPT
+from app.system_prompt import GEMINI_SYSTEM_PROMPT, GEMINI_REFINEMENT_PROMPT
 from app.services.firebase import get_storage_bucket, get_firestore_client
 from firebase_admin import firestore
 
@@ -92,25 +92,56 @@ class DubbingProcessor:
             r'^\s*\(.*\)\s*$',           # (laughs), (sighs), (coughs), etc.
             r'^\s*<.*>\s*$',             # <laughter>, <music>, etc.
             r'^\s*[\*].*[\*]\s*$',       # *laughs*, *sighs*, etc.
-            r'^\s*(um|uh|hmm|hm|mm|ah|oh|mhm)\s*$',  # English standalone fillers
-            r'^\s*(अम|आह|हम्म|उम|ओह|हाँ|ना)\s*$',    # Hindi standalone fillers  
-            r'^\s*हा+\s*$',              # हाहाहा (laughter)
-            r'^\s*ha+\s*$',              # hahaha (laughter)
+            r'^\s*(um|uh|hmm|hm|mm|ah|oh|mhm|hmm+|uh+|um+|ah+)\s*$',  # English standalone fillers
+            r'^\s*ha+(ha)*\s*$',         # hahaha (laughter)
         ]
+        
+        # Indic script standalone filler patterns — comprehensive across all 11 scripts
+        INDIC_FILLERS = {
+            # Hindi/Marathi (Devanagari)
+            "अम", "आह", "ओह", "उम", "हम्म", "हम", "हाँ", "ना", "हं", "अ", "ओ", "ऊँ", "हूँ",
+            "हम्म्म", "आहा", "अरे", "हाहा", "हाहाहा",
+            # Telugu
+            "హ్మ్మ్", "అమ్", "ఆహ్", "ఓహ్", "ఉమ్", "హా", "హహహ", "హాహా", "హాహాహా", "హమ్",
+            # Tamil
+            "ஹ்ம்ம்", "அம்", "ஆஹ்", "ஓஹ்", "ஹஹஹ", "ஹாஹா", "ஹாஹாஹா", "ஹம்",
+            # Kannada
+            "ಹ್ಮ್ಮ್", "ಅಮ್", "ಆಹ್", "ಓಹ್", "ಹಹಹ", "ಹಾಹಾ", "ಹಾಹಾಹಾ", "ಹಮ್",
+            # Malayalam
+            "ഹ്മ്മ്", "അം", "ആഹ്", "ഓഹ്", "ഹഹഹ", "ഹാഹാ", "ഹാഹാഹാ", "ഹമ്",
+            # Bengali/Assamese
+            "হম্ম", "আম", "আহ", "ওহ", "হাহাহা", "হাহা", "হম",
+            # Gujarati
+            "હમ્મ", "અમ", "આહ", "ઓહ", "હાહાહા", "હાહા", "હમ",
+            # Punjabi (Gurmukhi)
+            "ਹਮਮ", "ਅਮ", "ਆਹ", "ਓਹ", "ਹਾਹਾਹਾ", "ਹਾਹਾ", "ਹਮ",
+            # Odia
+            "ହମ୍ମ", "ଅମ", "ଆହ", "ଓହ", "ହାହାହା", "ହାହା", "ହମ",
+        }
+        
         compiled_patterns = [re.compile(p, re.IGNORECASE) for p in NON_SPEECH_PATTERNS]
         
         def is_non_speech(text: str) -> bool:
             """Check if text is non-speech content."""
             if not text or not text.strip():
                 return True
-            text = text.strip()
-            # Check against patterns
+            stripped = text.strip()
+            # Check against regex patterns
             for pattern in compiled_patterns:
-                if pattern.match(text):
+                if pattern.match(stripped):
                     return True
-            # Very short text (1-2 chars) that's likely just a filler
-            if len(text) <= 2 and not any('\u0900' <= c <= '\u0D7F' for c in text):
-                return True  # Too short and not Indic script
+            # Check against Indic filler set (exact match after stripping punctuation)
+            clean = stripped.rstrip('।,.!?…।')
+            if clean in INDIC_FILLERS:
+                return True
+            # Very short text (1-2 chars) that's not a meaningful Indic word
+            if len(stripped) <= 2:
+                return True
+            # Single word check — if it's a single "word" under 5 chars, likely a filler
+            words = stripped.split()
+            if len(words) == 1 and len(stripped) <= 4:
+                # Single very short word — probably a filler
+                return True
             return False
         
         if isinstance(json_result, dict):
@@ -158,6 +189,95 @@ class DubbingProcessor:
         logger.info(f"Segment filter: {original_count} → {len(filtered)} segments ({removed_count} non-speech removed)")
         return json_result
     
+    def _refine_with_gemini(self, json_result: Dict, target_language: str, dialect: str) -> Dict:
+        """Step 2: Text-only Gemini call to clean and refine segments.
+        
+        This is the second pass that:
+        1. Removes paralinguistic/non-speech segments Gemini may have generated
+        2. Enforces transcreation for duration matching
+        3. Validates script compliance (zero English/Latin characters)
+        4. Absorbs standalone fillers into adjacent speech
+        
+        Uses gemini-2.5-pro for maximum quality.
+        Falls back to original JSON on failure.
+        """
+        max_retries = 2
+        retry_delay = 3
+        
+        for attempt in range(max_retries):
+            try:
+                # Serialize the JSON to send to Gemini
+                json_text = json.dumps(json_result, ensure_ascii=False, indent=2)
+                
+                logger.info(f"Step 2 refinement: sending {len(json_text)} chars to Gemini (attempt {attempt + 1})")
+                
+                model = GenerativeModel(
+                    "gemini-2.5-pro",
+                    system_instruction=[GEMINI_REFINEMENT_PROMPT]
+                )
+                
+                prompt = f"""Clean and refine this dubbing pipeline JSON output.
+Target Language: {target_language}
+Dialect/Style: {dialect}
+
+Key tasks:
+1. DELETE any segment that is a standalone filler, hesitation, laughter, or non-speech sound
+2. ABSORB fillers at the start/end of speech segments into the sentence naturally
+3. VERIFY transcreation — each translated_text should roughly match source duration (start_time to end_time)
+4. VERIFY zero English/Latin characters in translated_text and original_text
+5. Re-index chunk_id values sequentially after any deletions
+
+Here is the JSON to clean:
+
+{json_text}"""
+
+                response = model.generate_content(
+                    [prompt],
+                    generation_config={"response_mime_type": "application/json"}
+                )
+                
+                text = response.text.strip()
+                if text.startswith("```json"):
+                    text = text[7:]
+                if text.endswith("```"):
+                    text = text[:-3]
+                text = text.strip()
+                
+                refined = json.loads(text)
+                
+                # Unwrap list if needed
+                if isinstance(refined, list) and len(refined) == 1 and isinstance(refined[0], dict):
+                    refined = refined[0]
+                
+                # Validate we got segments back
+                if isinstance(refined, dict) and "segments" in refined:
+                    original_seg_count = len(json_result.get("segments", [])) if isinstance(json_result, dict) else len(json_result)
+                    refined_seg_count = len(refined.get("segments", []))
+                    logger.info(f"Step 2 refinement complete: {original_seg_count} → {refined_seg_count} segments")
+                    return refined
+                elif isinstance(refined, list):
+                    logger.info(f"Step 2 refinement returned list of {len(refined)} segments")
+                    if isinstance(json_result, dict):
+                        json_result["segments"] = refined
+                        return json_result
+                    return refined
+                else:
+                    logger.warning(f"Step 2 refinement returned unexpected structure: {type(refined)}")
+                    return json_result
+                    
+            except Exception as e:
+                if attempt < max_retries - 1:
+                    logger.warning(f"Step 2 refinement failed (attempt {attempt + 1}), retrying: {e}")
+                    time.sleep(retry_delay)
+                    retry_delay *= 2
+                else:
+                    logger.error(f"Step 2 refinement failed after {max_retries} attempts: {e}", exc_info=True)
+                    logger.warning("Continuing with un-refined JSON (Step 1 output + filter only)")
+                    return json_result
+        
+        return json_result
+    
+
     def _save_job(self, job_id: str):
         """Save job state to disk."""
         try:
@@ -340,7 +460,12 @@ class DubbingProcessor:
             job.metadata["json_result"] = json_result
             self._save_job(job_id)
 
-            # Safety filter: remove any non-speech segments before TTS
+            # Step 2: Refine with Gemini (remove paralinguistics, enforce transcreation)
+            target_language = job.metadata.get("target_language", "Hindi")
+            dialect = job.metadata.get("dialect", "natural")
+            json_result = self._refine_with_gemini(json_result, target_language, dialect)
+            
+            # Final safety filter: catches anything Step 2 might have missed
             json_result = self._filter_non_speech_segments(json_result)
             job.metadata["json_result"] = json_result
 
@@ -824,7 +949,11 @@ class DubbingProcessor:
             
             logger.info(f"Simulated job: source_language={source_language}, target_language={target_language}")
             
-            # Filter out non-speech/paralinguistic segments before alignment
+            # Step 2: Text-only Gemini refinement — removes paralinguistics, enforces transcreation
+            self._update_job(job_id, message="Refining translation...", progress=0.35)
+            json_result = self._refine_with_gemini(json_result, target_language, metadata.get("dialect", "natural"))
+            
+            # Final safety filter
             json_result = self._filter_non_speech_segments(json_result)
             
             # Align timestamps using Modal
@@ -1008,8 +1137,11 @@ class DubbingProcessor:
                 json_result = gemini_future.result()
                 bgm_path, vocals_path = bgm_future.result()
             
-            # Filter out any non-speech/paralinguistic segments before alignment
-            # MMS aligner crashes on non-language text (laughter markers, standalone fillers, etc.)
+            # Step 2: Text-only Gemini refinement — removes paralinguistics, enforces transcreation
+            self._update_job(job_id, message="Refining translation (Step 2)...", progress=0.42)
+            json_result = self._refine_with_gemini(json_result, target_language, dialect)
+            
+            # Final safety filter: catches anything Step 2 might have missed
             json_result = self._filter_non_speech_segments(json_result)
             
             self._update_job(job_id, progress=0.45)
