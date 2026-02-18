@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+outputs/
+*.wav
+!KAN_F_HAPPY_00001.wav
+!download (1).wav
+.env
+.venv
